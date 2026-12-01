@@ -86,7 +86,7 @@ def main(metrics_to_plot: list[str] | None = None, max_hole_size: int = -1) -> N
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description='Plot DCGM metrics from VictoriaMetrics.')
+    parser = argparse.ArgumentParser(description='Plot vmstat metrics from VictoriaMetrics.')
     parser.add_argument(
         '--max_hole_size',
         type=int,
@@ -96,7 +96,7 @@ if __name__ == '__main__':
     parser.add_argument(
         '--metrics',
         nargs='*',
-        help='Optional space-separated list of DCGM metrics to plot. If omitted, all metrics are plotted.'
+        help='Optional space-separated list of vmstat metrics to plot. If omitted, all metrics are plotted.'
     )
     args = parser.parse_args()
     if args.max_hole_size < -1:

@@ -97,3 +97,12 @@ func buildSupportedMetrics(prefix string, metrics map[string]string) map[string]
 
 var SupportedDCGMMetrics = buildSupportedMetrics(dcgmMetricPrefix, dcgmMetrics)
 var SupportedVmstatMetrics = buildSupportedMetrics(vmstatMetricPrefix, vmstatMetrics)
+
+var SupportedVmstatGroups = map[string][]string{
+	"cpu":    {"cpu_id", "cpu_sy", "cpu_us", "cpu_wa"},
+	"io":     {"io_bi", "io_bo"},
+	"mem":    {"mem_buff", "mem_cache", "mem_free", "mem_swpd"},
+	"procs":  {"procs_b", "procs_r"},
+	"swap":   {"swap_si", "swap_so"},
+	"system": {"system_cs", "system_in"},
+}

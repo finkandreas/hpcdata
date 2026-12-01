@@ -142,6 +142,19 @@ func panic_if_no_access(r *http.Request, esclient *elastic.Client, config *util.
 	return job, from, to
 }
 
+func resolve_requested_nodes(r *http.Request, job *util.Job, logger *zerolog.Logger) []util.Node {
+	vars := mux.Vars(r)
+	nodes := job.Nodes
+	if node_id, exists := vars["node_id"]; exists {
+		nodes = []util.Node{{Nid: node_id}}
+		// security check that the node is part of the job
+		if !slices.ContainsFunc(job.Nodes, func(n util.Node) bool { return n.Nid == node_id }) {
+			pie(logger.Warn, condition_error{"The requested node_id is not part of the job"}, "", http.StatusBadRequest)
+		}
+	}
+	return nodes
+}
+
 // This is a helper struct to allow to jsonize an array []time.Time as an array unix epoch (i.e. a json array of integers)
 type epochTime struct {
 	time.Time

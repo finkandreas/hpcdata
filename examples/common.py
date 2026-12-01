@@ -122,3 +122,19 @@ def parse_vm_metrics(metric_source : str, go_file: str) -> dict[str, str]:
     for key, value in re.findall(r'"([^"]+)"\s*:\s*"([^"]*)"', match.group(1)):
         metrics[key] = '' if value in ['count', 'gauge'] else f' ({value})'
     return metrics
+
+def parse_vm_groups(metric_source: str, go_file: str) -> dict[str, list[str]]:
+    """
+    Parse the Supported<MetricSource>Groups map from the Go source file.
+    """
+    with open(go_file) as f:
+        content = f.read()
+    name = f'Supported{metric_source.capitalize()}Groups'
+    pattern = r'var\s+' + name + r'\s+=\s+map\[string\]\[\]string\{((?:[^{}]|\{[^{}]*\})*)\}'
+    match = re.search(pattern, content)
+    if not match:
+        raise RuntimeError(f'{name} map not found in ' + go_file)
+    return {
+        key: re.findall(r'"([^"]+)"', values)
+        for key, values in re.findall(r'"([^"]+)"\s*:\s*\{([^}]*)\}', match.group(1))
+    }
