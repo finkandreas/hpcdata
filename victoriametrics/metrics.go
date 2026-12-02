@@ -61,16 +61,50 @@ var dcgmMetrics = map[string]string{
 	"nvlink_rx_bytes":                   "B/s",
 }
 
+const vmstatMetricPrefix = "cray_storage.cray_vmstat."
+const vmstatMetricValueSuffix = "_value"
+
+var vmstatMetrics = map[string]string{
+	"cpu_id":    "%",
+	"cpu_sy":    "%",
+	"cpu_us":    "%",
+	"cpu_wa":    "%",
+	"io_bi":     "blocks/s",
+	"io_bo":     "blocks/s",
+	"mem_buff":  "KiB",
+	"mem_cache": "KiB",
+	"mem_free":  "KiB",
+	"mem_swpd":  "KiB",
+	"procs_b":   "count",
+	"procs_r":   "count",
+	"swap_si":   "KiB/s",
+	"swap_so":   "KiB/s",
+	"system_cs": "/s",
+	"system_in": "/s",
+}
+
 type MetricInfo struct {
 	VMMetric string // full Prometheus metric name as stored in VictoriaMetrics
 	Unit     string // metric unit
 }
 
-// map a short DCGM metric name to its VM full metric name and unit
-var SupportedDCGMMetrics = func() map[string]MetricInfo {
-	m := make(map[string]MetricInfo, len(dcgmMetrics))
-	for name, unit := range dcgmMetrics {
-		m[name] = MetricInfo{VMMetric: dcgmMetricPrefix + name + dcgmMetricValueSuffix, Unit: unit}
+// map short metric names to full VictoriaMetrics metric names and units
+func buildSupportedMetrics(prefix string, suffix string, metrics map[string]string) map[string]MetricInfo {
+	m := make(map[string]MetricInfo, len(metrics))
+	for name, unit := range metrics {
+		m[name] = MetricInfo{VMMetric: prefix + name + suffix, Unit: unit}
 	}
 	return m
-}()
+}
+
+var SupportedDCGMMetrics = buildSupportedMetrics(dcgmMetricPrefix, dcgmMetricValueSuffix, dcgmMetrics)
+var SupportedVmstatMetrics = buildSupportedMetrics(vmstatMetricPrefix, vmstatMetricValueSuffix, vmstatMetrics)
+
+var SupportedVmstatGroups = map[string][]string{
+	"cpu":    {"cpu_id", "cpu_sy", "cpu_us", "cpu_wa"},
+	"io":     {"io_bi", "io_bo"},
+	"mem":    {"mem_buff", "mem_cache", "mem_free", "mem_swpd"},
+	"procs":  {"procs_b", "procs_r"},
+	"swap":   {"swap_si", "swap_so"},
+	"system": {"system_cs", "system_in"},
+}

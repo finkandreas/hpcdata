@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -129,6 +130,137 @@ func (c *Client) GetDcgmMetric(metricName string, nodes []util.Node, from time.T
 	return &ret, nil
 }
 
+type vmstatMetric struct {
+	Time         []time.Time
+	MetricByNode map[string][]float64
+}
+
+func (c *Client) GetVmstatMetric(metricName string, nodes []util.Node, from time.Time, to time.Time, vcluster string, logger *zerolog.Logger) (*vmstatMetric, error) {
+	if logger == nil {
+		logger = logging.Get()
+	}
+
+	info, ok := SupportedVmstatMetrics[metricName]
+	if !ok {
+		return nil, fmt.Errorf("Unsupported vmstat metric: %v", metricName)
+	}
+
+	query := buildNodeRegexQuery(info.VMMetric, vcluster, nodes)
+	seriesByNode, err := c.fetchVmstatSeries(map[string]string{metricName: info.VMMetric}, query, from, to, vcluster, logger)
+	if err != nil {
+		return nil, err
+	}
+
+	ret := vmstatMetric{Time: seriesByNode.Time, MetricByNode: map[string][]float64{}}
+	for nid, metrics := range seriesByNode.MetricByNode {
+		ret.MetricByNode[nid] = metrics[metricName]
+	}
+	return &ret, nil
+}
+
+type vmstatGroupMetric struct {
+	Time         []time.Time
+	MetricByNode map[string]map[string][]float64
+}
+
+func (c *Client) GetVmstatGroup(group string, nodes []util.Node, from time.Time, to time.Time, vcluster string, logger *zerolog.Logger) (*vmstatGroupMetric, error) {
+	if logger == nil {
+		logger = logging.Get()
+	}
+
+	metricNames, ok := SupportedVmstatGroups[group]
+	if !ok {
+		return nil, fmt.Errorf("Unsupported vmstat metric group: %v. Supported groups: %v", group, supportedVmstatGroupNames())
+	}
+
+	vmMetricByName := make(map[string]string, len(metricNames))
+	for _, name := range metricNames {
+		vmMetricByName[name] = SupportedVmstatMetrics[name].VMMetric
+	}
+	query, err := buildVmstatGroupQuery(group, vcluster, nodes)
+	if err != nil {
+		return nil, err
+	}
+
+	return c.fetchVmstatSeries(vmMetricByName, query, from, to, vcluster, logger)
+}
+
+// run a single query_range for one or several vmstat metrics sharing the same
+// vcluster/hostname filters, and assembles the returned series on a shared time grid
+func (c *Client) fetchVmstatSeries(vmMetricByName map[string]string, query string, from time.Time, to time.Time, vcluster string, logger *zerolog.Logger) (*vmstatGroupMetric, error) {
+	vmNameByMetric := make(map[string]string, len(vmMetricByName))
+	for shortName, vmMetric := range vmMetricByName {
+		vmNameByMetric[vmMetric] = shortName
+	}
+
+	step := getStep(from, to, 10*time.Second) // [TO DO] avoid hard-coding the step duration
+	logger.Debug().Msgf("VictoriaMetrics vmstat metrics=%v query=%v start=%v end=%v step=%v", vmMetricByName, query, from.Unix(), to.Unix(), step)
+
+	resp, err := c.queryRange(query, from, to, step, logger)
+	if err != nil {
+		return nil, fmt.Errorf("Failed querying VictoriaMetrics for vmstat metrics %v: %w", vmMetricByName, err)
+	}
+
+	stepDuration, err := time.ParseDuration(step)
+	if err != nil {
+		return nil, fmt.Errorf("Failed parsing step duration %v: %w", step, err)
+	}
+
+	numPoints := int(to.Sub(from).Seconds()/stepDuration.Seconds()) + 1
+	ret := vmstatGroupMetric{Time: make([]time.Time, numPoints), MetricByNode: map[string]map[string][]float64{}}
+	for i := range numPoints {
+		ret.Time[i] = from.Add(time.Duration(i) * stepDuration)
+	}
+
+	for _, series := range resp.Data.Result {
+		hostname := series.Metric["hostname"]
+		shortName, ok := vmNameByMetric[series.Metric["__name__"]]
+		if !ok {
+			logger.Warn().Msgf("Unexpected metric name %q in vmstat response, skipping series", series.Metric["__name__"])
+			continue
+		}
+
+		nodeMetrics, ok := ret.MetricByNode[hostname]
+		if !ok {
+			nodeMetrics = map[string][]float64{}
+			for name := range vmMetricByName {
+				nodeMetrics[name] = make([]float64, numPoints)
+			}
+			ret.MetricByNode[hostname] = nodeMetrics
+		}
+
+		for _, pair := range series.Values {
+			if len(pair) != 2 {
+				continue
+			}
+			tsFloat, ok := pair[0].(float64)
+			if !ok {
+				logger.Warn().Msgf("Failed parsing timestamp %v as float64 from type %T, skipping sample", pair[0], pair[0])
+				continue
+			}
+			valStr, ok := pair[1].(string)
+			if !ok {
+				logger.Warn().Msgf("Failed parsing value %v as string from type %T, skipping sample", pair[1], pair[1])
+				continue
+			}
+			val, err := strconv.ParseFloat(valStr, 64)
+			if err != nil {
+				logger.Warn().Msgf("Failed parsing value %v as float64, skipping sample", valStr)
+				continue
+			}
+			ts := time.Unix(int64(tsFloat), 0)
+			idx := int(ts.Sub(from).Seconds() / stepDuration.Seconds())
+			if idx >= 0 && idx < numPoints {
+				nodeMetrics[shortName][idx] = val
+			} else {
+				logger.Warn().Msgf("Time index %v falling out of bounds [%v, %v)", idx, 0, numPoints)
+			}
+		}
+	}
+
+	return &ret, nil
+}
+
 func (c *Client) queryRange(query string, from time.Time, to time.Time, step string, logger *zerolog.Logger) (*queryResponse, error) {
 	if logger == nil {
 		logger = logging.Get()
@@ -155,6 +287,9 @@ func (c *Client) queryRange(query string, from time.Time, to time.Time, step str
 		return nil, err
 	}
 
+	// log the entire response [!! only for debugging !!]
+	//logger.Debug().Msgf("VictoriaMetrics query_range response: %v", string(resp.ResponseData))
+
 	var parsed queryResponse
 	if err := json.Unmarshal(resp.ResponseData, &parsed); err != nil {
 		return nil, fmt.Errorf("Failed unmarshaling VictoriaMetrics response: %w", err)
@@ -179,6 +314,41 @@ func buildNodeRegexQuery(metric string, vcluster string, nodes []util.Node) stri
 	}
 	regex := strings.Join(hostnames, "|")
 	return fmt.Sprintf(`%v{vcluster="%v", hostname=~"%v"}`, metric, vcluster, regex)
+}
+
+// build a PromQL series selector matching all the metrics of a group at once
+func buildVmstatGroupQuery(group string, vcluster string, nodes []util.Node) (string, error) {
+	metricNames, ok := SupportedVmstatGroups[group]
+	if !ok {
+		return "", fmt.Errorf("unsupported vmstat metric group: %v. Supported groups: %v", group, supportedVmstatGroupNames())
+	}
+
+	alternatives := make([]string, 0, len(metricNames))
+	for _, name := range metricNames {
+		alternatives = append(alternatives, regexp.QuoteMeta(SupportedVmstatMetrics[name].VMMetric))
+	}
+	nameRegex := "(" + strings.Join(alternatives, "|") + ")"
+
+	hostnames := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		hostnames = append(hostnames, regexp.QuoteMeta(n.Nid))
+	}
+	hostnameRegex := strings.Join(hostnames, "|")
+
+	return fmt.Sprintf(`{__name__=~%s, vcluster=%s, hostname=~%s}`,
+		strconv.Quote(nameRegex),
+		strconv.Quote(vcluster),
+		strconv.Quote(hostnameRegex),
+	), nil
+}
+
+func supportedVmstatGroupNames() []string {
+	names := make([]string, 0, len(SupportedVmstatGroups))
+	for name := range SupportedVmstatGroups {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
 }
 
 // This is a rewrite of elastic.go get_interval
