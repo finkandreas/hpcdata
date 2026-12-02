@@ -1,6 +1,7 @@
 package victoriametrics
 
 const dcgmMetricPrefix = "cray_storage.dcgm."
+const dcgmMetricValueSuffix = "_value"
 
 var dcgmMetrics = map[string]string{
 	"sm_clock":                          "MHz",
@@ -69,7 +70,7 @@ type MetricInfo struct {
 var SupportedDCGMMetrics = func() map[string]MetricInfo {
 	m := make(map[string]MetricInfo, len(dcgmMetrics))
 	for name, unit := range dcgmMetrics {
-		m[name] = MetricInfo{VMMetric: dcgmMetricPrefix + name, Unit: unit}
+		m[name] = MetricInfo{VMMetric: dcgmMetricPrefix + name + dcgmMetricValueSuffix, Unit: unit}
 	}
 	return m
 }()
