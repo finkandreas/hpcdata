@@ -55,7 +55,7 @@ func (c *Client) GetDcgmMetric(metricName string, nodes []util.Node, from time.T
 	}
 
 	step := getStep(from, to, 10*time.Second) // [TO DO] avoid hard-coding the step duration
-	query := buildNodeRegexQuery(info.NameRegex, vcluster, nodes)
+	query := buildNodeRegexQuery(info.VMMetric, vcluster, nodes)
 
 	logger.Debug().Msgf("VictoriaMetrics metric=%v query=%v start=%v end=%v step=%v", metricName, query, from.Unix(), to.Unix(), step)
 
@@ -171,15 +171,14 @@ func (c *Client) queryRange(query string, from time.Time, to time.Time, step str
 	return &parsed, nil
 }
 
-// build a PromQL query that filters by vcluster and by a regex list of hostnames.
-// nameRegex is a regular expression matched against the __name__ label
-func buildNodeRegexQuery(nameRegex string, vcluster string, nodes []util.Node) string {
+// build a PromQL query that filters by vcluster and by a regex list of hostnames
+func buildNodeRegexQuery(metric string, vcluster string, nodes []util.Node) string {
 	hostnames := make([]string, 0, len(nodes))
 	for _, n := range nodes {
 		hostnames = append(hostnames, regexp.QuoteMeta(n.Nid))
 	}
 	regex := strings.Join(hostnames, "|")
-	return fmt.Sprintf(`{__name__=~"%v", vcluster="%v", hostname=~"%v"}`, nameRegex, vcluster, regex)
+	return fmt.Sprintf(`%v{vcluster="%v", hostname=~"%v"}`, metric, vcluster, regex)
 }
 
 // This is a rewrite of elastic.go get_interval
