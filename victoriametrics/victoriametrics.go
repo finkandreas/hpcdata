@@ -175,7 +175,7 @@ func (c *Client) GetVmstatGroup(group string, nodes []util.Node, from time.Time,
 
 	vmMetricByName := make(map[string]string, len(metricNames))
 	for _, name := range metricNames {
-		vmMetricByName[name] = vmstatMetricPrefix + name
+		vmMetricByName[name] = SupportedVmstatMetrics[name].VMMetric
 	}
 	query, err := buildVmstatGroupQuery(group, vcluster, nodes)
 	if err != nil {
@@ -325,7 +325,7 @@ func buildVmstatGroupQuery(group string, vcluster string, nodes []util.Node) (st
 
 	alternatives := make([]string, 0, len(metricNames))
 	for _, name := range metricNames {
-		alternatives = append(alternatives, regexp.QuoteMeta(vmstatMetricPrefix+name))
+		alternatives = append(alternatives, regexp.QuoteMeta(SupportedVmstatMetrics[name].VMMetric))
 	}
 	nameRegex := "(" + strings.Join(alternatives, "|") + ")"
 
