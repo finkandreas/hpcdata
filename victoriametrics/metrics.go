@@ -1,6 +1,8 @@
 package victoriametrics
 
-const dcgmMetricPrefix = "cray_storage.dcgm."
+import "fmt"
+
+const dcgmMetricNamePrefix = "cray_storage[.]dcgm[.]"
 
 var dcgmMetrics = map[string]string{
 	"sm_clock":                          "MHz",
@@ -61,15 +63,20 @@ var dcgmMetrics = map[string]string{
 }
 
 type MetricInfo struct {
-	VMMetric string // full Prometheus metric name as stored in VictoriaMetrics
-	Unit     string // metric unit
+	ShortName string // short DCGM metric name
+	NameRegex string // __name__ regex matching the metric in VictoriaMetrics
+	Unit      string // metric unit
 }
 
-// map a short DCGM metric name to its VM full metric name and unit
+// map a short DCGM metric name to its API name, VM name regex and unit
 var SupportedDCGMMetrics = func() map[string]MetricInfo {
 	m := make(map[string]MetricInfo, len(dcgmMetrics))
 	for name, unit := range dcgmMetrics {
-		m[name] = MetricInfo{VMMetric: dcgmMetricPrefix + name, Unit: unit}
+		m[name] = MetricInfo{
+			ShortName: name,
+			NameRegex: fmt.Sprintf(`%v%v(_value)?`, dcgmMetricNamePrefix, name), // match all and new (_value) format for DCGM field names in VictoriaMetrics
+			Unit:      unit,
+		}
 	}
 	return m
 }()
