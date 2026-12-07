@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"cscs.ch/hpcdata/logging"
 	cleanhttp "github.com/hashicorp/go-cleanhttp"
 	"github.com/hashicorp/go-retryablehttp"
 )
@@ -21,6 +22,18 @@ var retryClient = &retryablehttp.Client{
 	RetryMax:     3,
 	CheckRetry:   retryablehttp.DefaultRetryPolicy,
 	Backoff:      retryablehttp.DefaultBackoff,
+	ResponseLogHook: func(_ retryablehttp.Logger, resp *http.Response) {
+		if resp.StatusCode >= 400 {
+			if body, err := io.ReadAll(resp.Body); err != nil {
+				logging.Infof("Failed reading body from response. err=%v", err)
+				logging.Infof("Failed request: statuscode=%v, url=%v, method=%v", resp.StatusCode, resp.Request.URL.String(), resp.Request.Method)
+			} else {
+				logging.Infof("Failed request: statuscode=%v, url=%v, method=%v, body=%v", resp.StatusCode, resp.Request.URL.String(), resp.Request.Method, string(body))
+			}
+		} else {
+			logging.Debugf("Successful request: statuscode=%v, url=%v, method=%v", resp.StatusCode, resp.Request.URL.String(), resp.Request.Method)
+		}
+	},
 }
 
 // helper struct which has the Body of the response automatically added under ResponseDa
@@ -46,11 +59,10 @@ func DoRequest(method string, url string, headers map[string]string, data []byte
 		return nil, err
 	}
 
-	if headers != nil {
-		for k, v := range headers {
-			req.Header.Add(k, v)
-		}
+	for k, v := range headers {
+		req.Header.Add(k, v)
 	}
+	logging.Debugf("Doing HTTP request: %v %v", method, url)
 	resp, err := retryClient.Do(req)
 	if err != nil {
 		return nil, err
