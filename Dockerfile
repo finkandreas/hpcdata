@@ -6,7 +6,7 @@ RUN apt update && \
     apt install -y software-properties-common && \
     add-apt-repository ppa:longsleep/golang-backports && \
     apt update && \
-    apt install -y golang-$GOLANG_VERSION && \
+    apt install -y --install-recommends build-essential golang-$GOLANG_VERSION && \
     ln -s /usr/lib/go-$GOLANG_VERSION/bin/go /usr/bin/go
 
 COPY . /sources
