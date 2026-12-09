@@ -20,8 +20,8 @@ jobs:
       attestations: write
       artifact-metadata: write
     env:
-      # Push on commits to main and on release tags (v1.0.1, ...), only from the upstream repo
-      DO_PUSH: ${{ github.repository == 'finkandreas/hpcdata' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+      # Push on commits to upstream repo
+      DO_PUSH: ${{ github.repository == 'finkandreas/hpcdata' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -34,20 +34,22 @@ jobs:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Compute image tags
+      - name: Compute image tags - push
         id: meta
         uses: docker/metadata-action@v6
         with:
           images: ghcr.io/${{ github.repository_owner }}/hpcdata
           tags: |
             # the newest version on main
-            type=edge,branch=main
+            type=edge,branch=$repo.default_branch
             # commit sha
             type=sha,format=short
             # Release tag vx.y.z -> x.y.z, x.y, x (as well as latest)
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
+            # PR tag
+            type=ref,event=pr
             # tag with timestamp and commit sha
             type=raw,enable={{is_default_branch}},value={{branch}}-{{date 'YYYYMMDD-HHmmss'}}-{{sha}}
       - name: Build (and push on main / release tags)
