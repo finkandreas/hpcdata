@@ -43,9 +43,9 @@ func main() {
 
 	vmclient := victoriametrics.NewClient(config)
 
-	handler.InitRedis(config.RedisConfig)
+	handler.Init(config)
 
-	for _, jwt_signing_url := range config.OauthSigners {
+	for _, jwt_signing_url := range config.OpenID.OauthSigners {
 		handler.PrepareJwksKeyfunc(jwt_signing_url)
 	}
 
@@ -81,6 +81,14 @@ func main() {
 
 	reqHandler.HandleFunc("/logs/{system_name}/{job_id}/syslog", handler.GetSyslogHandler(config, esclient))
 	reqHandler.HandleFunc("/logs/{system_name}/{job_id}/{node_id}/syslog", handler.GetSyslogHandler(config, esclient))
+
+	reqHandler.HandleFunc("/oauth2/auth", handler.GetOidcLoginHandler(config))
+	reqHandler.HandleFunc("/oauth2/callback", handler.GetOidcLoginHandler(config))
+
+	reqHandler.HandleFunc("/ui/plot", handler.GetPlotHandler(config))
+
+	// This is just some debugging handler, do not add it in real deployments
+	//reqHandler.HandleFunc("/test", handler.GetTestHandler())
 
 	reqHandler.PathPrefix("/").Handler(handler.CatchAllHandler{})
 
