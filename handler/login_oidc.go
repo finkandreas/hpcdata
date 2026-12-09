@@ -118,7 +118,7 @@ func (o *oidcLoginHandler) Get(w http.ResponseWriter, r *http.Request) {
 			logger.Error().Err(err).Msg("Failed storing session")
 		}
 		if access_token, err := jwt_parse(tok.AccessToken); err != nil {
-			logger.Error().Err(err).Msg("Failed parsing JWT.")
+			pie(logger.Error, err, "Failed parsing JWT", http.StatusInternalServerError)
 		} else {
 			sid := access_token.Claims.(jwt.MapClaims)["sid"].(string)
 			session_state := r.URL.Query().Get("session_state")

@@ -56,10 +56,10 @@ func validate_jwt(r *http.Request) ([]string, error) {
 func jwt_parse(token string) (*jwt.Token, error) {
 	// try all possible JWKS keyfuncs
 	var retErr error
-	for _, keyfunc := range jwks_keyfuncs {
-		if access_token, err := jwt.Parse(token, keyfunc.Keyfunc); err == nil {
+	for _, kf := range jwks_keyfuncs {
+		if access_token, err := jwt.Parse(token, kf.Keyfunc); err == nil {
 			return access_token, nil
-		} else if !errors.Is(err, jwt.ErrSignatureInvalid) {
+		} else if !errors.Is(err, keyfunc.ErrKIDNotFound) {
 			retErr = err
 		}
 	}
