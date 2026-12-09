@@ -62,7 +62,7 @@ var response = `
      * Entry point: executed once the whole DOM has loaded.
      * Build the entire website inside this function.
      */
-    function init() {
+    async function init() {
       const response = await fetch('/metrics/{{.Cluster}}/{{.JobID}}/node/energy', {
         headers: {
           'Authorization': 'Bearer {{.JWT}}'
@@ -71,7 +71,7 @@ var response = `
       const data = await response.json();
       console.log(data);
       const div = document.createElement("div");
-      div.textContent = data;
+      div.textContent = JSON.stringify(data, null, 4);
       document.body.appendChild(div);
     }
 
