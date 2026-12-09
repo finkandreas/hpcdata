@@ -217,9 +217,11 @@ func authorized_claims(token *jwt.Token) []string {
 		logging.Errorf(condition_error{"JWT claims did not include the username"}, "JWT claims did not include the username. All claims=%#v", mapclaims)
 	} else {
 		ret = append(ret, username.(string))
-		for _, g := range mapclaims["groups"].([]any) {
-			// group names are of the form `/my_group`, hence we skip the first character.
-			ret = append(ret, g.(string)[1:])
+		if groupclaims, ok := mapclaims["groups"].([]any); ok {
+			for _, g := range groupclaims {
+				// group names are of the form `/my_group`, hence we skip the first character.
+				ret = append(ret, g.(string)[1:])
+			}
 		}
 	}
 	return ret
