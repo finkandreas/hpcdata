@@ -57,7 +57,6 @@ type OpenIDConfig struct {
 type WebsessionConfig struct {
 	CookieSecret string `yaml:"cookie_secret"`
 	MaxAge       int    `yaml:"max_age"`
-	CookiePath   string `yaml:"cookie_path"`
 }
 type Config struct {
 	Server          ServerConfig          `yaml:"server"`
@@ -129,8 +128,8 @@ func ReadConfig(path string) *Config {
 		log.Fatalf("OpenId config section does not pass sanity checks. ClientId, ClientSecret, AuthURL, TokenURL, RedirectURL are mandatory fields")
 	}
 
-	if config.Websession.CookiePath == "" || config.Websession.CookieSecret == "" || config.Websession.MaxAge == 0 {
-		log.Fatalf("Websession config does not pass sanity checks. CookiePath, CookieSecret and MaxAge are mandatory")
+	if config.Websession.CookieSecret == "" || config.Websession.MaxAge == 0 {
+		log.Fatalf("Websession config does not pass sanity checks. CookieSecret and MaxAge are mandatory")
 	}
 
 	if config.RedisConfig.Address == "" || config.RedisConfig.Password == "" {
