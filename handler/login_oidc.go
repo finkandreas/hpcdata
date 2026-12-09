@@ -115,7 +115,7 @@ func (o *oidcLoginHandler) Get(w http.ResponseWriter, r *http.Request) {
 		sessionAuth.Values[sessionAuthTokenKey] = *tok
 		sessionAuth.Values[sessionAuthIdTokenKey] = tok.Extra("id_token")
 		if err := sessionAuth.Save(r, w); err != nil {
-			logger.Error().Err(err).Msg("Failed storing session")
+			pie(logger.Error, err, "Failed storing session", http.StatusInternalServerError)
 		}
 		if access_token, err := jwt_parse(tok.AccessToken); err != nil {
 			pie(logger.Error, err, "Failed parsing JWT", http.StatusInternalServerError)
@@ -146,6 +146,7 @@ func forward_to_auth(w http.ResponseWriter, r *http.Request, cfg *util.Config) {
 //
 // returns as second argument a list of claims, i.e. the username and the groups the user belongs to
 func is_authorized(r *http.Request, w http.ResponseWriter, enforce_online bool) (bool, []string) {
+	logger := logging.GetReqLogger(r)
 	session := GetSessionStore().GetSession(r, sessionAuth)
 	if token, exists := session.Values[sessionAuthTokenKey]; exists {
 		tok := token.(oauth2.Token)
@@ -160,26 +161,25 @@ func is_authorized(r *http.Request, w http.ResponseWriter, enforce_online bool) 
 				ctx := context.Background()
 				if token_new, err := oauth2_config.TokenSource(ctx, &tok).Token(); err != nil {
 					// session already expired on the oauth2 provider side, and cannot be refreshed anymore
-					logging.Debugf("'Failed getting token from tokensource, i.e. token could not be refreshed. err=%v", err)
+					logger.Debug().Msgf("'Failed getting token from tokensource, i.e. token could not be refreshed. err=%v", err)
 					_ = GetSessionStore().Delete(r, w, session)
 					return false, nil
 				} else {
 					// token was refreshed, save the refreshed token in the session
 					// this is an online action, i.e. enforce_online is implicitly fulfilled
 					if *token_new == tok {
-						logging.Warn("Token before and after refresh is the same and did not change")
+						logger.Warn().Msg("Token before and after refresh is the same and did not change")
 					}
 					session := GetSessionStore().GetSession(r, sessionAuth)
 					session.Values[sessionAuthTokenKey] = *token_new
 					session.Values[sessionAuthIdTokenKey] = token_new.Extra("id_token")
 					if err := session.Save(r, w); err != nil {
-						logging.Error(err, "Failed storing session")
+						pie(logger.Error, err, "Failed storing session", http.StatusInternalServerError)
 					}
-					// although err != nil, access_token has been parsed and can be used to get the claims
-					return true, authorized_claims(access_token)
+					return is_authorized(r, w, enforce_online)
 				}
 			} else {
-				logging.Errorf(err, "Failed parsing JWT")
+				logger.Error().Err(err).Msg("Failed parsing JWT")
 				return false, nil
 			}
 		} // err != nil
@@ -192,12 +192,12 @@ func is_authorized(r *http.Request, w http.ResponseWriter, enforce_online bool) 
 			client := oauth2_config.Client(ctx, &tok)
 			// #nosec G704
 			if resp, err := client.Get(userinfo_endpoint); err != nil {
-				logging.Error(err, "Failed calling userinfo endpoint")
+				logger.Error().Err(err).Msg("Failed calling userinfo endpoint")
 				return false, nil
 			} else {
 				if resp.StatusCode >= 400 {
 					respBody, _ := io.ReadAll(resp.Body)
-					logging.Warnf("userinfo endpoint returned statuscode=%v, which indicates an error, body=%v", resp.StatusCode, string(respBody))
+					logger.Warn().Msgf("userinfo endpoint returned statuscode=%v, which indicates an error, body=%v", resp.StatusCode, string(respBody))
 					return false, nil
 				}
 				return true, authorized_claims(access_token)
@@ -211,6 +211,9 @@ func is_authorized(r *http.Request, w http.ResponseWriter, enforce_online bool) 
 // returns a list where the first entry is the username this token belongs to
 // and the rest are the groups the user is part of
 func authorized_claims(token *jwt.Token) []string {
+	if token == nil {
+		return []string{}
+	}
 	var ret []string
 	mapclaims := token.Claims.(jwt.MapClaims)
 	if username, exists := mapclaims["preferred_username"]; exists == false {
