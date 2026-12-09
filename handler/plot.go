@@ -63,9 +63,12 @@ var response = `
      * Build the entire website inside this function.
      */
     function init() {
-      const heading = document.createElement("h1");
-      heading.textContent = "Hello from JavaScript! " + jwt;
-      document.body.appendChild(heading);
+      const response = await fetch('/metrics/{{.Cluster}}/{{.JobID}}/node/energy');
+      const data = await response.json();
+      console.log(data);
+      const div = document.createElement("div");
+      div.textContent = data;
+      document.body.appendChild(div);
     }
 
     document.addEventListener("DOMContentLoaded", init);
