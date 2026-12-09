@@ -14,7 +14,7 @@ if __name__ == '__main__':
         cluster = config['cluster']
         token = generate_token(config)
         auth_header = {'Authorization': f'Bearer {token}'}
-        r = requests.get(f'{config['base_url']}/metrics/{cluster}/{jobid}/gpu/temperature', headers=auth_header)
+        r = requests.get(f'{config['base_url']}/deprecated/metrics/{cluster}/{jobid}/gpu/temperature', headers=auth_header)
         r.raise_for_status()
 
         response = r.json()

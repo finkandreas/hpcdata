@@ -1,16 +1,18 @@
 import datetime
 import os
-import re
 import yaml
 import argparse
 
 import matplotlib.pyplot as plt
 import requests
 
-from common import Config, generate_token, interpolate, parse_vm_metrics
+from common import Config, generate_token, interpolate, parse_vm_metrics, parse_vm_groups
 
 
-def main(metrics_to_plot: list[str] | None = None, max_hole_size: int = -1) -> None:
+VMSTAT_GROUPS_TO_PLOT = ['cpu', 'mem']
+
+
+def main(max_hole_size: int = -1) -> None:
 
     if max_hole_size < -1:
         raise ValueError(f'Invalid max_hole_size = {max_hole_size}. Should be >=-1.')
@@ -28,61 +30,72 @@ def main(metrics_to_plot: list[str] | None = None, max_hole_size: int = -1) -> N
             os.path.join(os.path.dirname(__file__), '..', 'victoriametrics', 'metrics.go')
         )
 
-        # filter to requested metrics, if any were provided
-        if metrics_to_plot:
-            missing = [m for m in metrics_to_plot if m not in all_vmstat_metrics]
-            if missing:
-                available = '\n  '.join(sorted(all_vmstat_metrics.keys()))
-                raise SystemExit(
-                    f"Unknown metric(s): {', '.join(missing)}\n"
-                    f"Available metrics:\n  {available}"
-                )
-            metrics = {metric: all_vmstat_metrics[metric] for metric in metrics_to_plot}
-        else:
-            metrics = all_vmstat_metrics
+        all_vmstat_groups = parse_vm_groups(
+            'vmstat',
+            os.path.join(os.path.dirname(__file__), '..', 'victoriametrics', 'metrics.go')
+        )
 
-        for metric in metrics.keys():
+        # keep only the groups to plot, mapping each metric to its unit suffix
+        groups = {}
+        for group in VMSTAT_GROUPS_TO_PLOT:
+            if group not in all_vmstat_groups:
+                raise SystemExit(f'Unknown vmstat group {group}.')
+            groups[group] = {metric: all_vmstat_metrics[metric] for metric in all_vmstat_groups[group]}
 
+        responses = {}
+        for group in groups.keys():
             print('='*30)
-            print(f'Fetching: {metric} ...')
-            
-            r = requests.get(f"{config['base_url']}/metrics/{cluster}/{jobid}/node/{metric}", headers=auth_header)
+            print(f'Fetching: {group} ...')
+            r = requests.get(f"{config['base_url']}/metrics/{cluster}/{jobid}/node/{group}", headers=auth_header)
             r.raise_for_status()
+            responses[group] = r.json()
 
-            response = r.json()
-            time = [datetime.datetime.fromtimestamp(x) for x in response['time']]
-            nodes = response['nodes']
+        time = [datetime.datetime.fromtimestamp(x) for x in responses[VMSTAT_GROUPS_TO_PLOT[0]]['time']]
+        nodes = responses[VMSTAT_GROUPS_TO_PLOT[0]]['nodes']
 
-            fig, ax = plt.subplots()
+        markers = ['>', '^', 'v', 's']
+        for nodeid, nodeData in nodes.items():
+
+            fig, axes = plt.subplots(1, 2)
             fig.set_figwidth(19)
             fig.set_figheight(10)
+            axes = axes.flatten()
 
-            markers = ['>', '^', 'v', 's']
-            cpt = 0
-            for nodeid, nodeData in nodes.items():
-                if max_hole_size == -1:
-                    data = nodeData[metric]
-                else:
-                    data = interpolate(
-                        y=nodeData[metric],
-                        x=time,
-                        max_hole_size=max_hole_size)
-                ax.plot(time, data,
-                        marker=markers[cpt % len(markers)],
-                        fillstyle='none',
-                        markersize=8,
-                        label=f'{nodeid}')
-                cpt += 1
-            ax.set_title(f'VictoriaMetrics vmstat {metric}')
-            ax.set_xlabel('Time')
-            ax.set_ylabel(f'{metric}' + metrics[metric])
-            ax.grid(True)
-            fig.legend()
+            for ax, group in zip(axes, groups.keys()):
+
+                if nodeid not in responses[group]['nodes']:
+                    print(f'No {group} data for {nodeid}. Skipping subplot.')
+                    continue
+
+                cpt = 0
+                for metric, unit in groups[group].items():
+                    if max_hole_size == -1:
+                        data = responses[group]['nodes'][nodeid][metric]
+                    else:
+                        data = interpolate(
+                            y=responses[group]['nodes'][nodeid][metric],
+                            x=time,
+                            max_hole_size=max_hole_size)
+                    ax.plot(time, data,
+                            marker=markers[cpt % len(markers)],
+                            fillstyle='none',
+                            markersize=8,
+                            label=f'{metric}')
+                    cpt += 1
+
+                ax.set_title(f'{group}')
+                ax.set_xlabel('Time')
+                ax.set_ylabel(f'{group}' + unit)
+                ax.grid(True)
+                ax.legend()
+
+            fig.suptitle(f'VictoriaMetrics vmstat {nodeid}')
             fig.tight_layout()
             plt.show()
 
-            print(f'plot generated for {metric}.')
-            #input("Press Enter to continue...")
+            print(f'plot generated for {nodeid}.')
+            # only plot the first node, to simplify
+            break
 
 
 if __name__ == '__main__':
@@ -93,12 +106,7 @@ if __name__ == '__main__':
         default=-1,
         help='Optional maximum hole size to interpolate. If omitted, holes are not interpolated. If 0, all holes are interpolated.'
     )
-    parser.add_argument(
-        '--metrics',
-        nargs='*',
-        help='Optional space-separated list of vmstat metrics to plot. If omitted, all metrics are plotted.'
-    )
     args = parser.parse_args()
     if args.max_hole_size < -1:
         parser.error('--max_hole_size must be >= -1')
-    main(args.metrics, args.max_hole_size)
+    main(args.max_hole_size)
