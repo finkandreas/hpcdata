@@ -57,7 +57,7 @@ type OpenIDConfig struct {
 type WebsessionConfig struct {
 	CookieSecret string `yaml:"cookie_secret"`
 	MaxAge       int    `yaml:"max_age"`
-	CookiePath   string `yaml:"cookie-path"`
+	CookiePath   string `yaml:"cookie_path"`
 }
 type Config struct {
 	Server          ServerConfig          `yaml:"server"`
