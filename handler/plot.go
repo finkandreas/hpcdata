@@ -63,7 +63,11 @@ var response = `
      * Build the entire website inside this function.
      */
     function init() {
-      const response = await fetch('/metrics/{{.Cluster}}/{{.JobID}}/node/energy');
+      const response = await fetch('/metrics/{{.Cluster}}/{{.JobID}}/node/energy', {
+        headers: {
+          'Authorization': 'Bearer {{.JWT}}'
+        }
+      });
       const data = await response.json();
       console.log(data);
       const div = document.createElement("div");
