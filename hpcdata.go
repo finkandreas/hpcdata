@@ -44,7 +44,6 @@ func main() {
 	vmclient := victoriametrics.NewClient(config)
 
 	handler.Init(config)
-
 	for _, jwt_signing_url := range config.OpenID.OauthSigners {
 		handler.PrepareJwksKeyfunc(jwt_signing_url)
 	}
