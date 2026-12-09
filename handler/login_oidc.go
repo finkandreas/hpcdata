@@ -85,9 +85,9 @@ func (o *oidcLoginHandler) Get(w http.ResponseWriter, r *http.Request) {
 	} else if strings.HasSuffix(r.URL.Path, "callback") {
 		ctx := r.Context()
 		// debug requests/responses from the client
-		//my_debug_transport := &debugTransport{}
-		//my_http_client := &http.Client{Transport: my_debug_transport}
-		//ctx = context.WithValue(ctx, oauth2.HTTPClient, my_http_client)
+		my_debug_transport := &debugTransport{}
+		my_http_client := &http.Client{Transport: my_debug_transport}
+		ctx = context.WithValue(ctx, oauth2.HTTPClient, my_http_client)
 		code := r.URL.Query().Get("code")
 		if code == "" {
 			logger.Error().Msgf("No code received from authorization server. URL=%v", r.URL)
