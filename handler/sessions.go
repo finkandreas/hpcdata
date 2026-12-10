@@ -24,6 +24,7 @@ func InitSessionStore(config *util.Config) {
 	var err error
 	if sessionStore.RediStore, err = redistore.NewStore(
 		redistore.KeysFromStrings(config.Websession.CookieSecret),
+		redistore.WithMaxAge(config.Websession.MaxAge),
 		redistore.WithDefaultMaxAge(config.Websession.MaxAge),
 		redistore.WithMaxLength(1048576),
 		redistore.WithDBNum(1),
