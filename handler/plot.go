@@ -75,7 +75,7 @@ var response = `
       let metrics = [];
       for (const nodeid of Object.keys(data.nodes)) {
         for (const metricname of Object.keys(data.nodes[nodeid])) {
-          if (data.time.length == data.nodes[nodeid][metricname].length) {
+          if (data.time.length == data.nodes[nodeid][metricname].length and typeof(data.nodes[nodeid][metricname]) == "object") {
             // this is an eligible metric to plot
             metrics.push({data: data.nodes[nodeid][metricname], label: nodeid+"-"+metricname});
           }
