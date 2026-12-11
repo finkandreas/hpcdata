@@ -59,6 +59,12 @@ func main() {
 	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/gpu/{metric_name}", handler.GetVMDcgmHandler(config, esclient, vmclient))
 	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/{node_id}/gpu/{metric_name}", handler.GetVMDcgmHandler(config, esclient, vmclient))
 
+	// Energy/power telemetry from Elastic
+	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/node/energy", handler.GetChassisEnergyHandler(config, esclient))
+	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/{node_id}/node/energy", handler.GetChassisEnergyHandler(config, esclient))
+	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/node/power", handler.GetChassisPowerHandler(config, esclient))
+	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/{node_id}/node/power", handler.GetChassisPowerHandler(config, esclient))
+
 	// VictoriaMetrics node vmstat groups: {cpu, mem, procs, swap, system}
 	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/node/{group}", handler.GetVMVmstatGroupHandler(config, esclient, vmclient))
 	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/{node_id}/node/{group}", handler.GetVMVmstatGroupHandler(config, esclient, vmclient))
