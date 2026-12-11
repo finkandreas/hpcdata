@@ -107,3 +107,6 @@ var SupportedVmstatGroups = map[string][]string{
 	"swap":   {"swap_si", "swap_so"},
 	"system": {"system_cs", "system_in"},
 }
+
+var SupportedChassisEnergyMetric = MetricInfo{VMMetric: "cray_telemetry_energy", Unit: "J"}
+var SupportedChassisPowerMetric = MetricInfo{VMMetric: "cray_telemetry_power", Unit: "W"}
