@@ -29,7 +29,6 @@ func (o *plotHandler) Get(w http.ResponseWriter, r *http.Request) {
 		data := plotTmplData{
 			JobID:   r.URL.Query().Get("jobid"),
 			Cluster: r.URL.Query().Get("cluster"),
-			Metric:  r.URL.Query().Get("metric"),
 			JWT:     token.AccessToken,
 		}
 		if err := tmpl.Execute(w, data); err != nil {
@@ -43,7 +42,6 @@ func (o *plotHandler) Get(w http.ResponseWriter, r *http.Request) {
 type plotTmplData struct {
 	JobID   string
 	Cluster string
-	Metric  string
 	JWT     string
 }
 
@@ -54,44 +52,59 @@ var response = `
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Job stats for jobid={{ .JobID }} on {{ .Cluster }}</title>
-   <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+    }
+
+    .container {
+      display: flex;
+      width: 100vw;
+      height: 50vh;
+    }
+    .canvas-wrapper {
+      flex: 1;              /* each canvas takes 50% of the row */
+      height: 100%;
+      display: block;       /* removes the inline-element gap */
+      width: 50vh;
+    }
+  </style>
   <script>
     "use strict";
 
-    // const jwt = '{{ .JWT }}';
-    // const cluster = '{{ .Cluster }}'
-    // const jobid = '{{ .JobID }}'
     /**
      * Entry point: executed once the whole DOM has loaded.
      * Build the entire website inside this function.
      */
-    async function init() {
-      const response = await fetch('/metrics/{{.Cluster}}/{{.JobID}}/{{.Metric}}', {
-        headers: {
-          'Authorization': 'Bearer {{.JWT}}'
-        }
-      });
-      const data = await response.json();
+    const get_node_metrics = (data) => {
       let metrics = [];
       for (const nodeid of Object.keys(data.nodes)) {
         for (const metricname of Object.keys(data.nodes[nodeid])) {
-          if (data.time.length == data.nodes[nodeid][metricname].length and typeof(data.nodes[nodeid][metricname]) == "object") {
+          if (data.time.length == data.nodes[nodeid][metricname].length && typeof(data.nodes[nodeid][metricname]) == "object") {
             // this is an eligible metric to plot
             metrics.push({data: data.nodes[nodeid][metricname], label: nodeid+"-"+metricname});
           }
         }
       }
+      return metrics;
+    }
+
+    const make_chart = (time, metrics, chartId, chartName) => {
+      const SEC_TO_MS = 1000;
       const colors = [
         "#e6194b", "#3cb44b", "#4363d8",
         "#f58231", "#911eb4", "#469990"
       ];
-      new Chart(document.getElementById("chart"), {
+      new Chart(document.getElementById(chartId), {
         type: "line",
         data: {
-          labels: data.time, // shared x-axis for all lines
+          // labels: time, // shared x-axis for all lines
           datasets: metrics.map((value, i) => ({
             label: value.label,
-            data: value.data, // one y-value per x label
+            data: value.data.map((y, j) =>  ({x: time[j]*SEC_TO_MS, y})),
             borderColor: colors[i % colors.length],
             backgroundColor: colors[i % colors.length],
             tension: 0.2, // line smoothness (0 = straight segments)
@@ -100,12 +113,43 @@ var response = `
         },
         options: {
           responsive: true,
+          maintainAspectRatio: false,
           interaction: { mode: "index", intersect: false }, // hover shows all lines
           scales: {
-            x: { title: { display: true, text: "Time" } },
-            y: { title: { display: true, text: "{{.Metric}}" } }
+            x: {
+              type: "time",
+              time: {
+                // unit: "day",   // omit to let Chart.js pick unit automatically
+                tooltipFormat: "yyyy-MM-dd HH:mm:ss",        // tooltip format
+                displayFormats: {
+                  day: "MMM dd",     // axis label, e.g. "Jan 5"
+                  hour: "HH:mm",
+                  minute: "HH:mm",
+                  second: "HH:mm:ss"
+                }
+              },
+              title: { display: true, text: "Time" }
+            },
+            y: { title: { display: true, text: chartName } }
           }
         }
+      });
+    }
+    async function init() {
+      const headers = {
+        'Authorization': 'Bearer {{.JWT}}'
+      }
+      fetch('/metrics/{{.Cluster}}/{{.JobID}}/node/energy', {headers: headers}).then((response) => {
+        response.json().then((data) => {
+          let metrics = get_node_metrics(data);
+          make_chart(data.time, metrics, "chart-energy", "Energy");
+        });
+      });
+      fetch('/metrics/{{.Cluster}}/{{.JobID}}/node/power', {headers: headers}).then((response) => {
+        response.json().then((data) => {
+          let metrics = get_node_metrics(data);
+          make_chart(data.time, metrics, "chart-power", "Power");
+        });
       });
     }
 
@@ -113,7 +157,14 @@ var response = `
   </script>
 </head>
 <body>
-  <canvas id="chart"></canvas>
+  <div class="container">
+    <div class="canvas-wrapper">
+      <canvas id="chart-energy"></canvas>
+    </div>
+    <div class="canvas-wrapper">
+      <canvas id="chart-power"></canvas>
+    </div>
+  </div>
 </body>
 </html>
 `
