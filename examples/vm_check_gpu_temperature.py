@@ -23,7 +23,7 @@ if __name__ == '__main__':
         token = generate_token(config)
         auth_header = {'Authorization': f'Bearer {token}'}
 
-        es_url = f"{config['base_url']}/metrics/{cluster}/{jobid}/gpu/temperature"
+        es_url = f"{config['base_url']}/deprecated/metrics/{cluster}/{jobid}/gpu/temperature"
         vm_url = f"{config['base_url']}/metrics/{cluster}/{jobid}/gpu/{metric}"
 
         es_data = fetch(es_url, auth_header)

@@ -1,6 +1,7 @@
 package victoriametrics
 
 const dcgmMetricPrefix = "cray_storage.dcgm."
+const dcgmMetricValueSuffix = "_value"
 
 var dcgmMetrics = map[string]string{
 	"sm_clock":                          "MHz",
@@ -61,6 +62,7 @@ var dcgmMetrics = map[string]string{
 }
 
 const vmstatMetricPrefix = "cray_storage.cray_vmstat."
+const vmstatMetricValueSuffix = "_value"
 
 var vmstatMetrics = map[string]string{
 	"cpu_id":    "%",
@@ -87,16 +89,24 @@ type MetricInfo struct {
 }
 
 // map short metric names to full VictoriaMetrics metric names and units
-func buildSupportedMetrics(prefix string, metrics map[string]string) map[string]MetricInfo {
+func buildSupportedMetrics(prefix string, suffix string, metrics map[string]string) map[string]MetricInfo {
 	m := make(map[string]MetricInfo, len(metrics))
 	for name, unit := range metrics {
-		m[name] = MetricInfo{VMMetric: prefix + name, Unit: unit}
+		m[name] = MetricInfo{VMMetric: prefix + name + suffix, Unit: unit}
 	}
 	return m
 }
 
-var SupportedDCGMMetrics = buildSupportedMetrics(dcgmMetricPrefix, dcgmMetrics)
-var SupportedVmstatMetrics = buildSupportedMetrics(vmstatMetricPrefix, vmstatMetrics)
+var SupportedDCGMMetrics = buildSupportedMetrics(dcgmMetricPrefix, dcgmMetricValueSuffix, dcgmMetrics)
+var SupportedVmstatMetrics = buildSupportedMetrics(vmstatMetricPrefix, vmstatMetricValueSuffix, vmstatMetrics)
+
+var SupportedVmstatGroups = map[string][]string{
+	"cpu":    {"cpu_id", "cpu_sy", "cpu_us", "cpu_wa"},
+	"mem":    {"mem_buff", "mem_cache", "mem_free", "mem_swpd"},
+	"procs":  {"procs_b", "procs_r"},
+	"swap":   {"swap_si", "swap_so"},
+	"system": {"system_cs", "system_in"},
+}
 
 var SupportedChassisEnergyMetric = MetricInfo{VMMetric: "cray_telemetry_energy", Unit: "J"}
 var SupportedChassisPowerMetric = MetricInfo{VMMetric: "cray_telemetry_power", Unit: "W"}

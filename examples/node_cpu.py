@@ -17,17 +17,18 @@ if __name__ == '__main__':
         auth_header = {'Authorization': f'Bearer {token}'}
         r = requests.get(f'{config['base_url']}/metrics/{cluster}/{jobid}/node/cpu', headers=auth_header)
         r.raise_for_status()
+        response = r.json()
 
-        time = [datetime.datetime.fromtimestamp(x) for x in r.json()['time']]
-        nodeCpu = r.json()['nodes']
+        time = [datetime.datetime.fromtimestamp(x) for x in response['time']]
+        nodeCpu = response['nodes']
 
         fig, ax = plt.subplots()
         fig.set_figwidth(19)
         fig.set_figheight(10)
 
         for nodeid, cpuData in nodeCpu.items():
-            ax.plot(time, cpuData['user'], label=f'{nodeid} user CPU')
-            ax.plot(time, cpuData['system'], label=f'{nodeid} system CPU')
+            ax.plot(time, cpuData['cpu_id'], label=f'{nodeid} user CPU')
+            ax.plot(time, cpuData['cpu_sy'], label=f'{nodeid} system CPU')
 
         ax.grid(True)
         fig.legend()

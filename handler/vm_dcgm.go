@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"slices"
 
 	"github.com/gorilla/mux"
 
@@ -42,15 +41,7 @@ func (h vmDcgm) Get(w http.ResponseWriter, r *http.Request) {
 	cluster_config, err := h.config.GetClusterConfig(systemName)
 	pie(logger.Warn, err, "", http.StatusBadRequest)
 
-	// [TO DO] 8 lines below are taken from dcgm.go ---> refactor to avoid duplicate
-	nodes := job.Nodes
-	if node_id, exists := vars["node_id"]; exists {
-		nodes = []util.Node{{Nid: node_id}}
-		// security check that the node is part of the job
-		if !slices.ContainsFunc(job.Nodes, func(n util.Node) bool { return n.Nid == node_id }) {
-			pie(logger.Warn, condition_error{"The requested node_id is not part of the job"}, "", http.StatusBadRequest)
-		}
-	}
+	nodes := resolve_requested_nodes(r, job, logger)
 
 	dcgmData, err := h.vmclient.GetDcgmMetric(metricName, nodes, from, to, cluster_config.Name, logger)
 	pie(logger.Error, err, fmt.Sprintf("Failed getting DCGM metric %v", metricName), http.StatusInternalServerError)
