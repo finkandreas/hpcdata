@@ -44,15 +44,30 @@ type RedisConfig struct {
 	Address  string `yaml:"address"`
 	Password string `yaml:"password"`
 }
+type OpenIDConfig struct {
+	ClientId     string   `yaml:"client_id"`
+	ClientSecret string   `yaml:"client_secret"`
+	RedirectURL  string   `yaml:"redirect_url"`
+	AuthURL      string   `yaml:"auth_url"`
+	TokenURL     string   `yaml:"token_url"`
+	UserinfoURL  string   `yaml:"userinfo_url"`
+	LogoutURL    string   `yaml:"logout_url"`
+	OauthSigners []string `yaml:"signers"`
+}
+type WebsessionConfig struct {
+	CookieSecret string `yaml:"cookie_secret"`
+	MaxAge       int    `yaml:"max_age"`
+}
 type Config struct {
 	Server          ServerConfig          `yaml:"server"`
 	Database        DatabaseConfig        `yaml:"db"`
 	Elastic         ElasticConfig         `yaml:"elastic"`
 	VictoriaMetrics VictoriaMetricsConfig `yaml:"victoriametrics"`
-	OauthSigners    []string              `yaml:"openid"`
+	OpenID          OpenIDConfig          `yaml:"openid"`
 	Clusters        []ClusterConfig       `yaml:"clusters"`
 	Security        SecurityConfig        `yaml:"security"`
 	RedisConfig     RedisConfig           `yaml:"redis"`
+	Websession      WebsessionConfig      `yaml:"websession"`
 }
 
 func ReadConfig(path string) *Config {
@@ -78,6 +93,15 @@ func ReadConfig(path string) *Config {
 	if envvar, ok := os.LookupEnv("VICTORIAMETRICS_TOKEN"); ok {
 		config.VictoriaMetrics.Token = envvar
 	}
+	if envvar, ok := os.LookupEnv("COOKIE_SECRET"); ok {
+		config.Websession.CookieSecret = envvar
+	}
+	if envvar, ok := os.LookupEnv("OIDC_CLIENT_ID"); ok {
+		config.OpenID.ClientId = envvar
+	}
+	if envvar, ok := os.LookupEnv("OIDC_CLIENT_SECRET"); ok {
+		config.OpenID.ClientSecret = envvar
+	}
 
 	if config.Database.Address == "" ||
 		config.Database.User == "" ||
@@ -97,8 +121,15 @@ func ReadConfig(path string) *Config {
 		log.Fatalf("VictoriaMetrics config section does not pass sanity checks. URL and Token must both not be empty")
 	}
 
-	if len(config.OauthSigners) == 0 {
-		log.Fatalf("OpenId config section does not pass sanity checks. It must contain at least one certificates URL which signs JWTs")
+	if len(config.OpenID.OauthSigners) == 0 {
+		log.Fatalf("OpenId.OauthSigners config section does not pass sanity checks. It must contain at least one certificates URL which signs JWTs")
+	}
+	if config.OpenID.ClientId == "" || config.OpenID.ClientSecret == "" || config.OpenID.AuthURL == "" || config.OpenID.TokenURL == "" || config.OpenID.RedirectURL == "" {
+		log.Fatalf("OpenId config section does not pass sanity checks. ClientId, ClientSecret, AuthURL, TokenURL, RedirectURL are mandatory fields")
+	}
+
+	if config.Websession.CookieSecret == "" || config.Websession.MaxAge == 0 {
+		log.Fatalf("Websession config does not pass sanity checks. CookieSecret and MaxAge are mandatory")
 	}
 
 	if config.RedisConfig.Address == "" || config.RedisConfig.Password == "" {

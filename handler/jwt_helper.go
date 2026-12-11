@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -37,13 +38,7 @@ func validate_jwt(r *http.Request) ([]string, error) {
 	var access_token *jwt.Token
 	var err error
 
-	// try all possible JWKS keyfuncs
-	for _, keyfunc := range jwks_keyfuncs {
-		if access_token, err = jwt.Parse(token, keyfunc.Keyfunc); err == nil {
-			break // found a working keyfunc
-		}
-	}
-
+	access_token, err = jwt_parse(token)
 	// all JWT parsing failed, return the error of the last failed parsing
 	if err != nil {
 		return nil, err
@@ -56,4 +51,21 @@ func validate_jwt(r *http.Request) ([]string, error) {
 		}
 	}
 	return ret, nil
+}
+
+func jwt_parse(token string) (*jwt.Token, error) {
+	// try all possible JWKS keyfuncs
+	var retErr error
+	for _, kf := range jwks_keyfuncs {
+		if access_token, err := jwt.Parse(token, kf.Keyfunc); err == nil {
+			return access_token, nil
+		} else if !errors.Is(err, keyfunc.ErrKIDNotFound) {
+			retErr = err
+		}
+	}
+	if retErr != nil {
+		return nil, retErr
+	} else {
+		return nil, jwt.ErrSignatureInvalid
+	}
 }
