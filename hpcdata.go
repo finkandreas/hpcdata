@@ -64,13 +64,7 @@ func main() {
 	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/node/{group}", handler.GetVMVmstatGroupHandler(config, esclient, vmclient))
 	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/{node_id}/node/{group}", handler.GetVMVmstatGroupHandler(config, esclient, vmclient))
 
-	// VictoriaMetrics chassis energy / power
-	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/energy", handler.GetVMChassisEnergyHandler(config, esclient, vmclient))
-	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/{node_id}/energy", handler.GetVMChassisEnergyHandler(config, esclient, vmclient))
-	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/power", handler.GetVMChassisPowerHandler(config, esclient, vmclient))
-	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/{node_id}/power", handler.GetVMChassisPowerHandler(config, esclient, vmclient))
-
-	// VictoriaMetrics per-sensor energy / power sub-kinds
+	// VictoriaMetrics per-sensor energy / power
 	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/energy/{kind}", handler.GetVMChassisEnergyHandler(config, esclient, vmclient))
 	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/{node_id}/energy/{kind}", handler.GetVMChassisEnergyHandler(config, esclient, vmclient))
 	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/power/{kind}", handler.GetVMChassisPowerHandler(config, esclient, vmclient))

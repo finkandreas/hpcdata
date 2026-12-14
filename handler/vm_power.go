@@ -34,10 +34,7 @@ func (h vmChassisPower) Get(w http.ResponseWriter, r *http.Request) {
 
 	vars := mux.Vars(r)
 	systemName := vars["system_name"]
-	kind, hasKind := vars["kind"]
-	if !hasKind {
-		kind = "node"
-	}
+	kind := vars["kind"]
 
 	cluster_config, err := h.config.GetClusterConfig(systemName)
 	pie(logger.Warn, err, "", http.StatusBadRequest)
