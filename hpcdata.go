@@ -70,10 +70,12 @@ func main() {
 	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/power", handler.GetVMChassisPowerHandler(config, esclient, vmclient))
 	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/{node_id}/power", handler.GetVMChassisPowerHandler(config, esclient, vmclient))
 
-	// VictoriaMetrics per-sensor energy / power (indexed series)
-	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/energypower/{kind}", handler.GetVMSensorHandler(config, esclient, vmclient))
-	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/{node_id}/energypower/{kind}", handler.GetVMSensorHandler(config, esclient, vmclient))
-	
+	// VictoriaMetrics per-sensor energy / power sub-kinds
+	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/energy/{kind}", handler.GetVMChassisEnergyHandler(config, esclient, vmclient))
+	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/{node_id}/energy/{kind}", handler.GetVMChassisEnergyHandler(config, esclient, vmclient))
+	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/power/{kind}", handler.GetVMChassisPowerHandler(config, esclient, vmclient))
+	reqHandler.HandleFunc("/metrics/{system_name}/{job_id}/{node_id}/power/{kind}", handler.GetVMChassisPowerHandler(config, esclient, vmclient))
+
 	// [deprecated] global node data from Elastic
 	reqHandler.HandleFunc("/deprecated/metrics/{system_name}/{job_id}/node/memory", handler.GetNodeMemoryHandler(config, esclient))
 	reqHandler.HandleFunc("/deprecated/metrics/{system_name}/{job_id}/{node_id}/node/memory", handler.GetNodeMemoryHandler(config, esclient))

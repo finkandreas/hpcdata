@@ -2,8 +2,8 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
-	"slices"
 
 	"github.com/gorilla/mux"
 
@@ -23,40 +23,56 @@ func GetVMChassisEnergyHandler(config *util.Config, esclient *elastic.Client, vm
 	return wrap(vmChassisEnergy{config, esclient, vmclient})
 }
 
+type energyNode struct {
+	Energy []float64                      `json:"energy,omitempty"`
+	Unit   string                         `json:"unit,omitempty"`
+	Series []victoriametrics.SensorSeries `json:"series,omitempty"`
+}
+
 func (h vmChassisEnergy) Get(w http.ResponseWriter, r *http.Request) {
 	logger := logging.GetReqLogger(r)
 	job, from, to := panic_if_no_access(r, h.esclient, h.config)
 
-	logger.Debug().Msgf("Passed all security checks to fetch VictoriaMetrics chassis energy data for job=%+v in the time window from=%v to=%v", job, from, to)
-
 	vars := mux.Vars(r)
 	systemName := vars["system_name"]
+	kind, hasKind := vars["kind"]
 
 	cluster_config, err := h.config.GetClusterConfig(systemName)
 	pie(logger.Warn, err, "", http.StatusBadRequest)
 
-	nodes := job.Nodes
-	if node_id, exists := vars["node_id"]; exists {
-		nodes = []util.Node{{Nid: node_id}}
-		// security check that the node is part of the job
-		if !slices.ContainsFunc(job.Nodes, func(n util.Node) bool { return n.Nid == node_id }) {
-			pie(logger.Warn, condition_error{"The requested node_id is not part of the job"}, "", http.StatusBadRequest)
-		}
-	}
+	nodes := resolve_requested_nodes(r, job, logger)
 
-	chassisEnergy, err := h.vmclient.GetChassisEnergy(nodes, from, to, cluster_config.Name, logger)
-	pie(logger.Error, err, "Failed getting VictoriaMetrics chassis energy", http.StatusInternalServerError)
-
-	type ChassisEnergy struct {
-		Energy []float64 `json:"energy"`
-		Unit   string    `json:"energy_unit"`
-	}
 	ret := struct {
-		Time  []epochTime              `json:"time"`
-		Nodes map[string]ChassisEnergy `json:"nodes"`
-	}{as_epoch_array(chassisEnergy.Time), map[string]ChassisEnergy{}}
-	for nid, energy := range chassisEnergy.EnergyByNode {
-		ret.Nodes[nid] = ChassisEnergy{Energy: energy, Unit: "Joule"}
+		Time  []epochTime           `json:"time"`
+		Nodes map[string]energyNode `json:"nodes"`
+	}{nil, make(map[string]energyNode, len(nodes))}
+
+	if hasKind {
+		logger.Debug().Msgf("Passed all security checks to fetch VictoriaMetrics energy sensor data kind=%v for job=%+v in the time window from=%v to=%v", kind, job, from, to)
+
+		sensorData, err := h.vmclient.GetSensorData(victoriametrics.SensorFamilyEnergy, kind, nodes, from, to, cluster_config.Name, logger)
+		if err != nil {
+			// unknown kind or other bad request
+			pie(logger.Warn, herr("Unknown energy kind: "+kind, fmt.Sprintf("kind=`%v` err=%v", kind, err)), "", http.StatusBadRequest)
+		}
+
+		ret.Time = as_epoch_array(sensorData.Time)
+		for _, n := range nodes {
+			ret.Nodes[n.Nid] = energyNode{Unit: sensorData.Unit, Series: []victoriametrics.SensorSeries{}}
+		}
+		for nid, series := range sensorData.Nodes {
+			ret.Nodes[nid] = energyNode{Unit: sensorData.Unit, Series: series}
+		}
+	} else {
+		logger.Debug().Msgf("Passed all security checks to fetch VictoriaMetrics chassis energy data for job=%+v in the time window from=%v to=%v", job, from, to)
+
+		chassisEnergy, err := h.vmclient.GetNodeEnergy(nodes, from, to, cluster_config.Name, logger)
+		pie(logger.Error, err, "Failed getting VictoriaMetrics chassis energy", http.StatusInternalServerError)
+
+		ret.Time = as_epoch_array(chassisEnergy.Time)
+		for nid, energy := range chassisEnergy.EnergyByNode {
+			ret.Nodes[nid] = energyNode{Energy: energy, Unit: "J"}
+		}
 	}
 
 	write_bytes, err := json.Marshal(ret)

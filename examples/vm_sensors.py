@@ -9,6 +9,21 @@ import requests
 
 from common import Config, generate_token
 
+def extract_series(nodeData: dict) -> tuple[list[tuple[int, list[float]]], str | None]:
+    """Extract (series, unit) from a node entry, handling both response shapes.
+
+    Single-rail kinds return the flat shape: {'power': [...], 'unit': 'W'}
+    (or 'energy'/'unit'). Multi-rail kinds return the indexed shape:
+    {'unit': 'W', 'series': [{'index': 0, 'data': [...]}, ...]}.
+    """
+    if 'series' in nodeData:
+        return ([(s['index'], s['data']) for s in nodeData['series']],
+                nodeData.get('unit'))
+    for key in ('power', 'energy'):
+        if key in nodeData:
+            return ([(0, nodeData[key])], nodeData.get('unit'))
+    return ([], None)
+
 def main(metrics_to_plot: list[str] | None = None) -> None:
 
     with open(os.path.join(os.path.dirname(__file__), 'config.yaml')) as f:
@@ -18,15 +33,15 @@ def main(metrics_to_plot: list[str] | None = None) -> None:
         token = generate_token(config)
         auth_header = {'Authorization': f'Bearer {token}'}
 
-        all_sensor_metrics = {'node_power': 'W',
-                              'node_energy': 'J',
-                              'gpu_power': 'W',
-                              'gpu_module_power': 'W',
-                              'cpu_power': 'W',
-                              'cpu_subsystem_power': 'W',
-                              'cpu_subsystem_energy': 'J',
-                              'aux_power': 'W',
-                              'vr_output_node_power': 'W'}
+        all_sensor_metrics = {'power/node': 'W',
+                              'energy/node': 'J',
+                              'power/gpu': 'W',
+                              'power/gpu_module': 'W',
+                              'power/cpu': 'W',
+                              'power/cpu_subsystem': 'W',
+                              'energy/cpu_subsystem': 'J',
+                              'power/aux': 'W',
+                              'power/node_output': 'W'}
 
         # filter to requested metrics, if any were provided
         if metrics_to_plot:
@@ -46,7 +61,7 @@ def main(metrics_to_plot: list[str] | None = None) -> None:
             print('='*30)
             print(f'Fetching: {metric} ...')
             
-            r = requests.get(f'{config['base_url']}/metrics/{cluster}/{jobid}/energypower/{metric}', headers=auth_header)
+            r = requests.get(f'{config['base_url']}/metrics/{cluster}/{jobid}/{metric}', headers=auth_header)
             r.raise_for_status()
 
             response = r.json()
@@ -63,21 +78,20 @@ def main(metrics_to_plot: list[str] | None = None) -> None:
 
             for nodeid, nodeData in nodes.items():
                 color = next(colors)
-                unit = nodeData['unit']
-                series = nodeData['series']
-                for i in range(len(series)):
+                series, unit = extract_series(nodeData)
+                for i, (index, data) in enumerate(series):
                     if len(series)>1:
-                        label = f'{nodeid} - {i}'
+                        label = f'{nodeid} - {index}'
                     else:
                         label = f'{nodeid}'
-                    ax.plot(time, series[i]['data'], 
-                            marker=markers[i],
+                    ax.plot(time, data,
+                            marker=markers[i % len(markers)],
                             color=color,
                             label=label)
 
             ax.set_title(f'VictoriaMetrics sensor {metric}')
             ax.set_xlabel('Time')
-            ax.set_ylabel(f'{metric} (' + metrics[metric] + ')')
+            ax.set_ylabel(f'{metric} ({metrics[metric]})')
             ax.grid(True)
             fig.legend()
             fig.tight_layout()

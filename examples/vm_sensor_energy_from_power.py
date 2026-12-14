@@ -19,33 +19,33 @@ with open(os.path.join(os.path.dirname(__file__), 'config.yaml')) as f:
     auth_header = {'Authorization': f'Bearer {token}'}
 
     all_sensor_metrics = {
-        'node_power': 'W',
-        'node_energy': 'J',
-        'gpu_power': 'W',
-        'gpu_module_power': 'W',
-        'cpu_power': 'W',
-        'cpu_subsystem_power': 'W',
-        'cpu_subsystem_energy': 'J',
-        'aux_power': 'W'}
+        'power/node': 'W',
+        'energy/node': 'J',
+        'power/gpu': 'W',
+        'power/gpu_module': 'W',
+        'power/cpu': 'W',
+        'power/cpu_subsystem': 'W',
+        'energy/cpu_subsystem': 'J',
+        'power/aux': 'W'}
 
-    # extract node_power
-    metric = 'node_power'
-    r = requests.get(f'{config['base_url']}/metrics/{cluster}/{jobid}/energypower/{metric}', headers=auth_header)
+    # extract node power
+    metric = 'power/node'
+    r = requests.get(f'{config['base_url']}/metrics/{cluster}/{jobid}/{metric}', headers=auth_header)
     r.raise_for_status()
     response = r.json()
     time_power = np.array([datetime.datetime.fromtimestamp(x) for x in response['time']])
     nodes = response['nodes']
     nodeid1 = list(nodes.keys())[0]
-    power = np.array(nodes[nodeid1]['series'][0]['data'])
+    power = np.array(nodes[nodeid1]['power'])
 
-    # extract node_energy
-    metric = 'node_energy'
-    r = requests.get(f'{config['base_url']}/metrics/{cluster}/{jobid}/energypower/{metric}', headers=auth_header)
+    # extract node energy
+    metric = 'energy/node'
+    r = requests.get(f'{config['base_url']}/metrics/{cluster}/{jobid}/{metric}', headers=auth_header)
     r.raise_for_status()
     response = r.json()
     time_energy = np.array([datetime.datetime.fromtimestamp(x) for x in response['time']])
     nodes = response['nodes']
-    energy = np.array(nodes[nodeid1]['series'][0]['data'])
+    energy = np.array(nodes[nodeid1]['energy'])
 
     # analysis - integrate power over time
     t_power_s = np.array([t.timestamp() for t in time_power])

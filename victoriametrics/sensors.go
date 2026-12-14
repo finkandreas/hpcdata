@@ -2,6 +2,7 @@ package victoriametrics
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -9,8 +10,14 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"cscs.ch/hpcdata/elastic"
 	"cscs.ch/hpcdata/logging"
 	"cscs.ch/hpcdata/util"
+)
+
+const (
+	SensorFamilyEnergy = "energy"
+	SensorFamilyPower  = "power"
 )
 
 // one (nid, index) time series
@@ -33,58 +40,44 @@ type sensorKind struct {
 	minStep  time.Duration
 }
 
-var supportedSensorKinds = map[string]sensorKind{
-	"node_power": {
+var supportedPowerKinds = map[string]sensorKind{
+	"node": {
 		metric:   SupportedChassisPowerMetric.VMMetric,
 		selector: `,parental_context="Chassis",physical_context="VoltageRegulator",physical_subcontext="Input",index="0"`,
 		unit:     "W",
 		minStep:  5 * time.Second,
 	},
-	"node_energy": {
-		metric:   SupportedChassisEnergyMetric.VMMetric,
-		selector: `,parental_context="Chassis",physical_context="VoltageRegulator",physical_subcontext="Input",index="0"`,
-		unit:     "J",
-		energy:   true,
-		minStep:  5 * time.Second,
-	},
-	"gpu_power": {
+	"gpu": {
 		metric:   SupportedChassisPowerMetric.VMMetric,
 		selector: `,physical_context="GPU"`,
 		unit:     "W",
 		minStep:  5 * time.Second,
 	},
-	"gpu_module_power": {
+	"gpu_module": {
 		metric:   SupportedChassisPowerMetric.VMMetric,
 		selector: `,physical_context="GPUModule"`,
 		unit:     "W",
 		minStep:  5 * time.Second,
 	},
-	"cpu_power": {
+	"cpu": {
 		metric:   SupportedChassisPowerMetric.VMMetric,
 		selector: `,physical_context="CPU"`,
 		unit:     "W",
 		minStep:  5 * time.Second,
 	},
-	"cpu_subsystem_power": {
+	"cpu_subsystem": {
 		metric:   SupportedChassisPowerMetric.VMMetric,
 		selector: `,parental_context="Chassis",physical_context="CPUSubsystem",physical_subcontext="Output"`,
 		unit:     "W",
 		minStep:  5 * time.Second,
 	},
-	"cpu_subsystem_energy": {
-		metric:   SupportedChassisEnergyMetric.VMMetric,
-		selector: `,parental_context="Chassis",physical_context="CPUSubsystem",physical_subcontext="Output"`,
-		unit:     "J",
-		energy:   true,
-		minStep:  5 * time.Second,
-	},
-	"aux_power": {
+	"aux": {
 		metric:   SupportedChassisPowerMetric.VMMetric,
 		selector: `,parental_context="Chassis",physical_context="VoltageRegulator",physical_subcontext="Input",index="5"`,
 		unit:     "W",
 		minStep:  5 * time.Second,
 	},
-	"vr_output_node_power": {
+	"node_output": {
 		metric:   SupportedChassisPowerMetric.VMMetric,
 		selector: `,parental_context="Chassis",physical_context="VoltageRegulator",physical_subcontext="Output",index="0"`,
 		unit:     "W",
@@ -92,8 +85,39 @@ var supportedSensorKinds = map[string]sensorKind{
 	},
 }
 
-func SensorKindExists(kind string) bool {
-	_, ok := supportedSensorKinds[kind]
+var supportedEnergyKinds = map[string]sensorKind{
+	"node": {
+		metric:   SupportedChassisEnergyMetric.VMMetric,
+		selector: `,parental_context="Chassis",physical_context="VoltageRegulator",physical_subcontext="Input",index="0"`,
+		unit:     "J",
+		energy:   true,
+		minStep:  5 * time.Second,
+	},
+	"cpu_subsystem": {
+		metric:   SupportedChassisEnergyMetric.VMMetric,
+		selector: `,parental_context="Chassis",physical_context="CPUSubsystem",physical_subcontext="Output"`,
+		unit:     "J",
+		energy:   true,
+		minStep:  5 * time.Second,
+	},
+}
+
+func sensorKinds(family string) (map[string]sensorKind, bool) {
+	switch family {
+	case SensorFamilyEnergy:
+		return supportedEnergyKinds, true
+	case SensorFamilyPower:
+		return supportedPowerKinds, true
+	}
+	return nil, false
+}
+
+func SensorKindExists(family, kind string) bool {
+	kinds, ok := sensorKinds(family)
+	if !ok {
+		return false
+	}
+	_, ok = kinds[kind]
 	return ok
 }
 
@@ -104,15 +128,29 @@ func buildSensorQuery(metric string, vcluster string, nodes []util.Node, selecto
 	return fmt.Sprintf(`%v{vcluster="%v",nid=~"%v"%v}`, metric, vcluster, regex, selector)
 }
 
-func (c *Client) GetSensorData(kind string, nodes []util.Node, from time.Time, to time.Time, vcluster string, logger *zerolog.Logger) (*SensorData, error) {
-	sensorKindInfo, ok := supportedSensorKinds[kind]
+// convert a list of nodes (in the format nid006318) into a single regex alternation string (for instance "6318|5078|5079|5100")
+func buildNidRegex(nodes []util.Node) string {
+	nids := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		nid := strings.TrimLeft(strings.TrimPrefix(n.Nid, "nid"), "0")
+		nids = append(nids, regexp.QuoteMeta(nid))
+	}
+	return strings.Join(nids, "|")
+}
+
+func (c *Client) GetSensorData(family, kind string, nodes []util.Node, from time.Time, to time.Time, vcluster string, logger *zerolog.Logger) (*SensorData, error) {
+	kinds, ok := sensorKinds(family)
 	if !ok {
-		names := make([]string, 0, len(supportedSensorKinds))
-		for name := range supportedSensorKinds {
+		return nil, fmt.Errorf("Unsupported sensor family: %q, supported families: %v, %v", family, SensorFamilyEnergy, SensorFamilyPower)
+	}
+	sensorKindInfo, ok := kinds[kind]
+	if !ok {
+		names := make([]string, 0, len(kinds))
+		for name := range kinds {
 			names = append(names, name)
 		}
 		sort.Strings(names)
-		return nil, fmt.Errorf("Unsupported sensor kind: %q, supported kinds: %v", kind, strings.Join(names, ", "))
+		return nil, fmt.Errorf("Unsupported %v sensor kind: %q, supported kinds: %v", family, kind, strings.Join(names, ", "))
 	}
 	return c.getSensorSeries(sensorKindInfo, nodes, from, to, vcluster, logger)
 }
@@ -241,5 +279,69 @@ func (c *Client) getSensorSeries(kind sensorKind, nodes []util.Node, from time.T
 		sort.Slice(slots, func(i, j int) bool { return slots[i].Index < slots[j].Index })
 	}
 
+	return &ret, nil
+}
+
+// unwrap the single series of each node into a flat per-node array
+func flatSeries(data *SensorData, logger *zerolog.Logger) map[string][]float64 {
+	ret := make(map[string][]float64, len(data.Nodes))
+	for node_id, slots := range data.Nodes {
+		if len(slots) == 0 {
+			continue
+		}
+		if len(slots) > 1 {
+			logger.Warn().Msgf("Expected a single series for node %v, got %v; keeping the lowest index", node_id, len(slots))
+		}
+		ret[node_id] = slots[0].Data
+	}
+	return ret
+}
+
+// full-node power (VR/Input index 0) in the flat shape used by the chassis power endpoints
+func (c *Client) GetNodePower(nodes []util.Node, from time.Time, to time.Time, vcluster string, logger *zerolog.Logger) (*elastic.ChassisPower, error) {
+	if logger == nil {
+		logger = logging.Get()
+	}
+
+	sensorData, err := c.GetSensorData(SensorFamilyPower, "node", nodes, from, to, vcluster, logger)
+	if err != nil {
+		return nil, fmt.Errorf("Failed getting VictoriaMetrics node power: %w", err)
+	}
+
+	ret := elastic.ChassisPower{Time: sensorData.Time, PowerByNode: flatSeries(sensorData, logger)}
+	return &ret, nil
+}
+
+// full-node energy (VR/Input index 0) in the flat shape used by the chassis energy endpoints
+func (c *Client) GetNodeEnergy(nodes []util.Node, from time.Time, to time.Time, vcluster string, logger *zerolog.Logger) (*elastic.ChassisEnergy, error) {
+	if logger == nil {
+		logger = logging.Get()
+	}
+
+	sensorData, err := c.GetSensorData(SensorFamilyEnergy, "node", nodes, from, to, vcluster, logger)
+	if err != nil {
+		return nil, fmt.Errorf("Failed getting VictoriaMetrics node energy: %w", err)
+	}
+
+	energyByNode := flatSeries(sensorData, logger)
+
+	// fallback for anomalous blades: query their CPUSubsystem/Output counter
+	missing := make([]util.Node, 0, len(nodes))
+	for _, n := range nodes {
+		if _, ok := energyByNode[n.Nid]; !ok {
+			missing = append(missing, n)
+		}
+	}
+	if len(missing) > 0 {
+		fallbackData, err := c.GetSensorData(SensorFamilyEnergy, "cpu_subsystem", missing, from, to, vcluster, logger)
+		if err != nil {
+			return nil, fmt.Errorf("Failed getting VictoriaMetrics CPUSubsystem energy fallback: %w", err)
+		}
+		for node_id, energy := range flatSeries(fallbackData, logger) {
+			energyByNode[node_id] = energy
+		}
+	}
+
+	ret := elastic.ChassisEnergy{Time: sensorData.Time, EnergyByNode: energyByNode}
 	return &ret, nil
 }
