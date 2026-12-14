@@ -10,7 +10,6 @@ import (
 
 	"github.com/rs/zerolog"
 
-	"cscs.ch/hpcdata/elastic"
 	"cscs.ch/hpcdata/logging"
 	"cscs.ch/hpcdata/util"
 )
@@ -37,6 +36,7 @@ type sensorKind struct {
 	selector string // additional label matchers, comma-prefixed, e.g. `,physical_context="GPU"`
 	unit     string
 	energy   bool // true for an energy data, which is cumulative
+	flat     bool // true for single-rail kinds, served in the flat response shape
 	minStep  time.Duration
 }
 
@@ -45,6 +45,7 @@ var supportedPowerKinds = map[string]sensorKind{
 		metric:   SupportedChassisPowerMetric.VMMetric,
 		selector: `,parental_context="Chassis",physical_context="VoltageRegulator",physical_subcontext="Input",index="0"`,
 		unit:     "W",
+		flat:     true,
 		minStep:  5 * time.Second,
 	},
 	"gpu": {
@@ -69,18 +70,21 @@ var supportedPowerKinds = map[string]sensorKind{
 		metric:   SupportedChassisPowerMetric.VMMetric,
 		selector: `,parental_context="Chassis",physical_context="CPUSubsystem",physical_subcontext="Output"`,
 		unit:     "W",
+		flat:     true,
 		minStep:  5 * time.Second,
 	},
 	"aux": {
 		metric:   SupportedChassisPowerMetric.VMMetric,
 		selector: `,parental_context="Chassis",physical_context="VoltageRegulator",physical_subcontext="Input",index="5"`,
 		unit:     "W",
+		flat:     true,
 		minStep:  5 * time.Second,
 	},
 	"node_output": {
 		metric:   SupportedChassisPowerMetric.VMMetric,
 		selector: `,parental_context="Chassis",physical_context="VoltageRegulator",physical_subcontext="Output",index="0"`,
 		unit:     "W",
+		flat:     true,
 		minStep:  5 * time.Second,
 	},
 }
@@ -91,6 +95,7 @@ var supportedEnergyKinds = map[string]sensorKind{
 		selector: `,parental_context="Chassis",physical_context="VoltageRegulator",physical_subcontext="Input",index="0"`,
 		unit:     "J",
 		energy:   true,
+		flat:     true,
 		minStep:  5 * time.Second,
 	},
 	"cpu_subsystem": {
@@ -98,6 +103,7 @@ var supportedEnergyKinds = map[string]sensorKind{
 		selector: `,parental_context="Chassis",physical_context="CPUSubsystem",physical_subcontext="Output"`,
 		unit:     "J",
 		energy:   true,
+		flat:     true,
 		minStep:  5 * time.Second,
 	},
 }
@@ -119,6 +125,15 @@ func SensorKindExists(family, kind string) bool {
 	}
 	_, ok = kinds[kind]
 	return ok
+}
+
+func SensorKindIsFlat(family, kind string) bool {
+	kinds, ok := sensorKinds(family)
+	if !ok {
+		return false
+	}
+	info, ok := kinds[kind]
+	return ok && info.flat
 }
 
 // build a PromQL query for per-sensor (indexed) telemetry metrics, filtering
@@ -283,7 +298,7 @@ func (c *Client) getSensorSeries(kind sensorKind, nodes []util.Node, from time.T
 }
 
 // unwrap the single series of each node into a flat per-node array
-func flatSeries(data *SensorData, logger *zerolog.Logger) map[string][]float64 {
+func (data *SensorData) FlatSeries(logger *zerolog.Logger) map[string][]float64 {
 	ret := make(map[string][]float64, len(data.Nodes))
 	for node_id, slots := range data.Nodes {
 		if len(slots) == 0 {
@@ -297,23 +312,8 @@ func flatSeries(data *SensorData, logger *zerolog.Logger) map[string][]float64 {
 	return ret
 }
 
-// full-node power (VR/Input index 0) in the flat shape used by the chassis power endpoints
-func (c *Client) GetNodePower(nodes []util.Node, from time.Time, to time.Time, vcluster string, logger *zerolog.Logger) (*elastic.ChassisPower, error) {
-	if logger == nil {
-		logger = logging.Get()
-	}
-
-	sensorData, err := c.GetSensorData(SensorFamilyPower, "node", nodes, from, to, vcluster, logger)
-	if err != nil {
-		return nil, fmt.Errorf("Failed getting VictoriaMetrics node power: %w", err)
-	}
-
-	ret := elastic.ChassisPower{Time: sensorData.Time, PowerByNode: flatSeries(sensorData, logger)}
-	return &ret, nil
-}
-
-// full-node energy (VR/Input index 0) in the flat shape used by the chassis energy endpoints
-func (c *Client) GetNodeEnergy(nodes []util.Node, from time.Time, to time.Time, vcluster string, logger *zerolog.Logger) (*elastic.ChassisEnergy, error) {
+// full-node energy (VR/Input index 0, counter --> deltas) with CPUSubsystem/Output fallback
+func (c *Client) GetEnergyNodeData(nodes []util.Node, from time.Time, to time.Time, vcluster string, logger *zerolog.Logger) (*SensorData, error) {
 	if logger == nil {
 		logger = logging.Get()
 	}
@@ -323,12 +323,10 @@ func (c *Client) GetNodeEnergy(nodes []util.Node, from time.Time, to time.Time, 
 		return nil, fmt.Errorf("Failed getting VictoriaMetrics node energy: %w", err)
 	}
 
-	energyByNode := flatSeries(sensorData, logger)
-
 	// fallback for anomalous blades: query their CPUSubsystem/Output counter
 	missing := make([]util.Node, 0, len(nodes))
 	for _, n := range nodes {
-		if _, ok := energyByNode[n.Nid]; !ok {
+		if len(sensorData.Nodes[n.Nid]) == 0 {
 			missing = append(missing, n)
 		}
 	}
@@ -337,11 +335,10 @@ func (c *Client) GetNodeEnergy(nodes []util.Node, from time.Time, to time.Time, 
 		if err != nil {
 			return nil, fmt.Errorf("Failed getting VictoriaMetrics CPUSubsystem energy fallback: %w", err)
 		}
-		for node_id, energy := range flatSeries(fallbackData, logger) {
-			energyByNode[node_id] = energy
+		for node_id, series := range fallbackData.Nodes {
+			sensorData.Nodes[node_id] = series
 		}
 	}
 
-	ret := elastic.ChassisEnergy{Time: sensorData.Time, EnergyByNode: energyByNode}
-	return &ret, nil
+	return sensorData, nil
 }

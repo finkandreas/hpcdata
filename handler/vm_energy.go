@@ -2,7 +2,6 @@ package handler
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 
 	"github.com/gorilla/mux"
@@ -36,42 +35,45 @@ func (h vmChassisEnergy) Get(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	systemName := vars["system_name"]
 	kind, hasKind := vars["kind"]
+	if !hasKind {
+		kind = "node"
+	}
 
 	cluster_config, err := h.config.GetClusterConfig(systemName)
 	pie(logger.Warn, err, "", http.StatusBadRequest)
 
 	nodes := resolve_requested_nodes(r, job, logger)
 
+	if !victoriametrics.SensorKindExists(victoriametrics.SensorFamilyEnergy, kind) {
+		pie(logger.Warn, herr("Unknown energy kind: "+kind, "kind=`"+kind+"`"), "", http.StatusBadRequest)
+	}
+
+	logger.Debug().Msgf("Passed all security checks to fetch VictoriaMetrics energy data kind=%v for job=%+v in the time window from=%v to=%v", kind, job, from, to)
+
+	var sensorData *victoriametrics.SensorData
+	if kind == "node" {
+		// fallback-aware: anomalous blades get their CPUSubsystem counter merged in
+		sensorData, err = h.vmclient.GetEnergyNodeData(nodes, from, to, cluster_config.Name, logger)
+	} else {
+		sensorData, err = h.vmclient.GetSensorData(victoriametrics.SensorFamilyEnergy, kind, nodes, from, to, cluster_config.Name, logger)
+	}
+	pie(logger.Error, err, "Failed getting VictoriaMetrics energy data", http.StatusInternalServerError)
+
 	ret := struct {
 		Time  []epochTime           `json:"time"`
 		Nodes map[string]energyNode `json:"nodes"`
-	}{nil, make(map[string]energyNode, len(nodes))}
+	}{as_epoch_array(sensorData.Time), make(map[string]energyNode, len(nodes))}
 
-	if hasKind {
-		logger.Debug().Msgf("Passed all security checks to fetch VictoriaMetrics energy sensor data kind=%v for job=%+v in the time window from=%v to=%v", kind, job, from, to)
-
-		sensorData, err := h.vmclient.GetSensorData(victoriametrics.SensorFamilyEnergy, kind, nodes, from, to, cluster_config.Name, logger)
-		if err != nil {
-			// unknown kind or other bad request
-			pie(logger.Warn, herr("Unknown energy kind: "+kind, fmt.Sprintf("kind=`%v` err=%v", kind, err)), "", http.StatusBadRequest)
+	if victoriametrics.SensorKindIsFlat(victoriametrics.SensorFamilyEnergy, kind) {
+		for nid, energy := range sensorData.FlatSeries(logger) {
+			ret.Nodes[nid] = energyNode{Energy: energy, Unit: sensorData.Unit}
 		}
-
-		ret.Time = as_epoch_array(sensorData.Time)
+	} else {
 		for _, n := range nodes {
 			ret.Nodes[n.Nid] = energyNode{Unit: sensorData.Unit, Series: []victoriametrics.SensorSeries{}}
 		}
 		for nid, series := range sensorData.Nodes {
 			ret.Nodes[nid] = energyNode{Unit: sensorData.Unit, Series: series}
-		}
-	} else {
-		logger.Debug().Msgf("Passed all security checks to fetch VictoriaMetrics chassis energy data for job=%+v in the time window from=%v to=%v", job, from, to)
-
-		chassisEnergy, err := h.vmclient.GetNodeEnergy(nodes, from, to, cluster_config.Name, logger)
-		pie(logger.Error, err, "Failed getting VictoriaMetrics chassis energy", http.StatusInternalServerError)
-
-		ret.Time = as_epoch_array(chassisEnergy.Time)
-		for nid, energy := range chassisEnergy.EnergyByNode {
-			ret.Nodes[nid] = energyNode{Energy: energy, Unit: "J"}
 		}
 	}
 
