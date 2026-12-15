@@ -91,6 +91,21 @@ var response = `
       }
       return metrics;
     }
+    const get_gpu_metrics = (data) => {
+      const metrics = [];
+      for (const nodeid of Object.keys(data.nodes)) {
+        for (const metricname of Object.keys(data.nodes[nodeid])) {
+          if (metricname.indexOf("_unit") > 0 ) continue;
+          for (const gpuData of data.nodes[nodeid][metricname]) {
+            if (data.time.length == gpuData.data.length && typeof(gpuData.data) == "object") {
+              // this is an eligible metric to plot
+              metrics.push({data: gpuData.data, label: nodeid+"-"+metricname+"-"+gpuData.gpu_id});
+            }
+          }
+        }
+      }
+      return metrics;
+    }
 
     const make_chart = (time, metrics, chartId, chartName) => {
       const SEC_TO_MS = 1000;
@@ -99,7 +114,7 @@ var response = `
         "#f58231", "#911eb4", "#469990"
       ];
       const canvasEl = document.getElementById(chartId);
-	  canvasEl.previousSibling.remove(); // remove the text "Loading * data..."
+      canvasEl.previousSibling.remove(); // remove the text "Loading * data..."
       canvasEl.parentNode.textNode = "";
       new Chart(canvasEl, {
         type: "line",
@@ -154,6 +169,18 @@ var response = `
           make_chart(data.time, metrics, "chart-power", "Power");
         });
       });
+      fetch('/metrics/{{.Cluster}}/{{.JobID}}/gpu/gpu_temp', {headers: headers}).then((response) => {
+        response.json().then((data) => {
+          const metrics = get_gpu_metrics(data);
+          make_chart(data.time, metrics, "chart-gpu-temp", "GPU Temperature");
+        });
+      });
+      fetch('/metrics/{{.Cluster}}/{{.JobID}}/node/cpu', {headers: headers}).then((response) => {
+        response.json().then((data) => {
+          const metrics = get_node_metrics(data);
+          make_chart(data.time, metrics, "chart-cpu", "CPU usage");
+        });
+      });
     }
 
     document.addEventListener("DOMContentLoaded", init);
@@ -168,6 +195,16 @@ var response = `
     <div class="canvas-wrapper">
       Loading power data...
       <canvas id="chart-power"></canvas>
+    </div>
+  </div>
+  <div class="container">
+    <div class="canvas-wrapper">
+      Loading GPU temperature data...
+      <canvas id="chart-gpu-temp"></canvas>
+    </div>
+    <div class="canvas-wrapper">
+      Loading CPU data...
+      <canvas id="chart-cpu"></canvas>
     </div>
   </div>
 </body>
