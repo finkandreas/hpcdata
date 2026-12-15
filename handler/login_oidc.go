@@ -119,12 +119,13 @@ func (o *oidcLoginHandler) Get(w http.ResponseWriter, r *http.Request) {
 		}
 		if access_token, err := jwt_parse(tok.AccessToken); err != nil {
 			pie(logger.Error, err, "Failed parsing JWT", http.StatusInternalServerError)
-		} else {
-			sid := access_token.Claims.(jwt.MapClaims)["sid"].(string)
-			session_state := r.URL.Query().Get("session_state")
-			if session_state != sid {
-				// This can probably be removed, the reason is to trace if sid != session_state at any time.
-				logger.Warn().Msgf("sid and session_state do not match. sid=%v, session_state=%v", sid, session_state)
+		} else if access_token.Claims != nil {
+			if sid, ok := access_token.Claims.(jwt.MapClaims)["sid"].(string); ok {
+				session_state := r.URL.Query().Get("session_state")
+				if session_state != sid {
+					// This can probably be removed, the reason is to trace if sid != session_state at any time.
+					logger.Warn().Msgf("sid and session_state do not match. sid=%v, session_state=%v", sid, session_state)
+				}
 			}
 		}
 		http.Redirect(w, r, session.Values["redirect"].(string), http.StatusFound)
