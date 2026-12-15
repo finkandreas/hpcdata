@@ -196,13 +196,12 @@ func (c *Client) getSensorSeries(kind sensorKind, nodes []util.Node, from time.T
 		return &ret, nil
 	}
 
-	numPoints := int(to.Sub(from).Seconds()/stepDuration.Seconds()) + 1
-	ret.Time = make([]time.Time, numPoints)
-	for i := range numPoints {
-		ret.Time[i] = from.Add(time.Duration(i) * stepDuration)
-	}
+	seriesList := resp.Data.Result
+	sortSeriesByFirstTimestamp(seriesList)
+	ret.Time = responseTimeGrid(seriesList)
+	numPoints := len(ret.Time)
 
-	for _, series := range resp.Data.Result {
+	for _, series := range seriesList {
 		nid := series.Metric["nid"]
 		node_id := "nid" + strings.Repeat("0", 6-len(nid)) + nid
 
@@ -235,47 +234,20 @@ func (c *Client) getSensorSeries(kind sensorKind, nodes []util.Node, from time.T
 		doshift := false // subtract initial value
 		lastKnown := -1  // index of the last grid slot which received a data sample
 
-		for _, pair := range series.Values {
-			if len(pair) != 2 {
-				continue
-			}
-			tsFloat, ok := pair[0].(float64)
-			if !ok {
-				logger.Warn().Msgf("Failed parsing timestamp %v as float64 from type %T, skipping sample", pair[0], pair[0])
-				continue
-			}
-			valStr, ok := pair[1].(string)
-			if !ok {
-				logger.Warn().Msgf("Failed parsing value %v as string from type %T, skipping sample", pair[1], pair[1])
-				continue
-			}
-			val, err := strconv.ParseFloat(valStr, 64)
-			if err != nil {
-				logger.Warn().Msgf("Failed parsing value %v as float64, skipping sample", valStr)
-				continue
-			}
-			ts := time.Unix(int64(tsFloat), 0)
-			if ts.Before(from) {
-				// outside the requested time window
-				continue
-			}
-			idx := int(ts.Sub(from).Seconds() / stepDuration.Seconds())
-			if idx >= 0 && idx < numPoints {
-				if kind.energy {
-					if doshift {
-						val -= firstVal
-					} else {
-						firstVal = val
-						doshift = true
-						val = 0
-					}
+		for _, sample := range mapSeriesToGrid(series.Values, ret.Time, stepDuration, logger) {
+			val := sample.val
+			if kind.energy {
+				if doshift {
+					val -= firstVal
+				} else {
+					firstVal = val
+					doshift = true
+					val = 0
 				}
-				ret.Nodes[node_id][slot].Data[idx] = val
-				if val != 0 || lastKnown == -1 {
-					lastKnown = idx
-				}
-			} else if idx >= numPoints {
-				logger.Warn().Msgf("Time index %v falling out of bounds [%v, %v)", idx, 0, numPoints)
+			}
+			ret.Nodes[node_id][slot].Data[sample.gridIdx] = val
+			if val != 0 || lastKnown == -1 {
+				lastKnown = sample.gridIdx
 			}
 		}
 
