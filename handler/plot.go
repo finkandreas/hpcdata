@@ -80,7 +80,7 @@ var response = `
      * Build the entire website inside this function.
      */
     const get_node_metrics = (data) => {
-      let metrics = [];
+      const metrics = [];
       for (const nodeid of Object.keys(data.nodes)) {
         for (const metricname of Object.keys(data.nodes[nodeid])) {
           if (data.time.length == data.nodes[nodeid][metricname].length && typeof(data.nodes[nodeid][metricname]) == "object") {
@@ -98,7 +98,10 @@ var response = `
         "#e6194b", "#3cb44b", "#4363d8",
         "#f58231", "#911eb4", "#469990"
       ];
-      new Chart(document.getElementById(chartId), {
+      const canvasEl = document.getElementById(chartId);
+	  canvasEl.previousSibling.remove(); // remove the text "Loading * data..."
+      canvasEl.parentNode.textNode = "";
+      new Chart(canvasEl, {
         type: "line",
         data: {
           // labels: time, // shared x-axis for all lines
@@ -139,15 +142,15 @@ var response = `
       const headers = {
         'Authorization': 'Bearer {{.JWT}}'
       }
-      fetch('/metrics/{{.Cluster}}/{{.JobID}}/node/energy', {headers: headers}).then((response) => {
+      fetch('/metrics/{{.Cluster}}/{{.JobID}}/energy/node', {headers: headers}).then((response) => {
         response.json().then((data) => {
-          let metrics = get_node_metrics(data);
+          const metrics = get_node_metrics(data);
           make_chart(data.time, metrics, "chart-energy", "Energy");
         });
       });
-      fetch('/metrics/{{.Cluster}}/{{.JobID}}/node/power', {headers: headers}).then((response) => {
+      fetch('/metrics/{{.Cluster}}/{{.JobID}}/power/node', {headers: headers}).then((response) => {
         response.json().then((data) => {
-          let metrics = get_node_metrics(data);
+          const metrics = get_node_metrics(data);
           make_chart(data.time, metrics, "chart-power", "Power");
         });
       });
@@ -159,9 +162,11 @@ var response = `
 <body>
   <div class="container">
     <div class="canvas-wrapper">
+      Loading energy data...
       <canvas id="chart-energy"></canvas>
     </div>
     <div class="canvas-wrapper">
+      Loading power data...
       <canvas id="chart-power"></canvas>
     </div>
   </div>
