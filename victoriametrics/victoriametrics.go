@@ -146,7 +146,7 @@ func (c *Client) GetVmstatMetric(metricName string, nodes []util.Node, from time
 	}
 
 	query := buildNodeRegexQuery(info.VMMetric, vcluster, nodes)
-	seriesByNode, err := c.fetchVmstatSeries(map[string]string{metricName: info.VMMetric}, query, from, to, vcluster, logger)
+	seriesByNode, err := c.fetchVmstatSeries(map[string]string{metricName: info.VMMetric}, query, from, to, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -182,12 +182,12 @@ func (c *Client) GetVmstatGroup(group string, nodes []util.Node, from time.Time,
 		return nil, err
 	}
 
-	return c.fetchVmstatSeries(vmMetricByName, query, from, to, vcluster, logger)
+	return c.fetchVmstatSeries(vmMetricByName, query, from, to, logger)
 }
 
 // run a single query_range for one or several vmstat metrics sharing the same
 // vcluster/hostname filters, and assembles the returned series on a shared time grid
-func (c *Client) fetchVmstatSeries(vmMetricByName map[string]string, query string, from time.Time, to time.Time, vcluster string, logger *zerolog.Logger) (*vmstatGroupMetric, error) {
+func (c *Client) fetchVmstatSeries(vmMetricByName map[string]string, query string, from time.Time, to time.Time, logger *zerolog.Logger) (*vmstatGroupMetric, error) {
 	vmNameByMetric := make(map[string]string, len(vmMetricByName))
 	for shortName, vmMetric := range vmMetricByName {
 		vmNameByMetric[vmMetric] = shortName
