@@ -181,6 +181,18 @@ var response = `
           make_chart(data.time, metrics, "chart-cpu", "CPU usage");
         });
       });
+      fetch('/metrics/{{.Cluster}}/{{.JobID}}/gpu/sm_occupancy', {headers: headers}).then((response) => {
+        response.json().then((data) => {
+          const metrics = get_gpu_metrics(data);
+          make_chart(data.time, metrics, "chart-gpu-occupancy", "GPU SM occupancy");
+        });
+      });
+      fetch('/metrics/{{.Cluster}}/{{.JobID}}/gpu/sm_active', {headers: headers}).then((response) => {
+        response.json().then((data) => {
+          const metrics = get_gpu_metrics(data);
+          make_chart(data.time, metrics, "chart-gpu-active", "GPU SM active");
+        });
+      });
     }
 
     document.addEventListener("DOMContentLoaded", init);
@@ -205,6 +217,16 @@ var response = `
     <div class="canvas-wrapper">
       Loading CPU data...
       <canvas id="chart-cpu"></canvas>
+    </div>
+  </div>
+  <div class="container">
+    <div class="canvas-wrapper">
+      Loading GPU SM occupancy...
+      <canvas id="chart-gpu-occupancy"></canvas>
+    </div>
+    <div class="canvas-wrapper">
+      Loading CPU SM active...
+      <canvas id="chart-gpu-active"></canvas>
     </div>
   </div>
 </body>
