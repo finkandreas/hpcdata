@@ -41,7 +41,7 @@ jobs:
           images: ghcr.io/${{ github.repository_owner }}/hpcdata
           tags: |
             # the newest version on main
-            type=edge,branch=$repo.default_branch
+            type=edge,enable={{is_default_branch}}
             # commit sha
             type=sha,format=short
             # Release tag vx.y.z -> x.y.z, x.y, x (as well as latest)
