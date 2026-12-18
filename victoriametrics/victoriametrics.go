@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -38,6 +39,16 @@ type querySeries struct {
 	Values [][]interface{}   `json:"values"`
 }
 
+type vmSample struct {
+	TS  time.Time
+	Val float64
+}
+
+type vmSeries struct {
+	Metric map[string]string
+	Values []vmSample
+}
+
 func NewClient(config *util.Config) *Client {
 	return &Client{
 		baseURL: config.VictoriaMetrics.URL,
@@ -60,7 +71,7 @@ func (c *Client) GetDcgmMetric(metricName string, nodes []util.Node, from time.T
 
 	logger.Debug().Msgf("VictoriaMetrics metric=%v query=%v start=%v end=%v step=%v", metricName, query, from.Unix(), to.Unix(), step)
 
-	resp, err := c.queryRange(query, from, to, step, logger)
+	seriesList, err := c.queryRange(query, from, to, step, logger)
 	if err != nil {
 		return nil, fmt.Errorf("Failed querying VictoriaMetrics for metric %v: %w", metricName, err)
 	}
@@ -72,18 +83,15 @@ func (c *Client) GetDcgmMetric(metricName string, nodes []util.Node, from time.T
 
 	ret := elastic.DcgmMetric{MetricByNode: map[string][]elastic.DcgmDataIndexed{}}
 
-	if len(resp.Data.Result) == 0 {
+	if len(seriesList) == 0 {
 		return &ret, nil
 	}
 
-	// Build a time grid aligned to the requested step
-	numPoints := int(to.Sub(from).Seconds()/stepDuration.Seconds()) + 1
-	ret.Time = make([]time.Time, numPoints)
-	for i := range numPoints {
-		ret.Time[i] = from.Add(time.Duration(i) * stepDuration)
-	}
+	sortSeriesByFirstTimestamp(seriesList)
+	ret.Time = responseTimeGrid(seriesList)
+	numPoints := len(ret.Time)
 
-	for _, series := range resp.Data.Result {
+	for _, series := range seriesList {
 		hostname := series.Metric["hostname"]
 		gpuIDStr := series.Metric["gpu_id"]
 		gpuID, err := strconv.Atoi(gpuIDStr)
@@ -98,32 +106,8 @@ func (c *Client) GetDcgmMetric(metricName string, nodes []util.Node, from time.T
 		}
 		ret.MetricByNode[hostname][gpuID].GpuIndex = gpuID
 
-		for _, pair := range series.Values {
-			if len(pair) != 2 {
-				continue
-			}
-			tsFloat, ok := pair[0].(float64)
-			if !ok {
-				logger.Warn().Msgf("Failed parsing timestamp %v as float64 from type %T, skipping sample", pair[0], pair[0])
-				continue
-			}
-			valStr, ok := pair[1].(string)
-			if !ok {
-				logger.Warn().Msgf("Failed parsing value %v as string from type %T, skipping sample", pair[1], pair[1])
-				continue
-			}
-			val, err := strconv.ParseFloat(valStr, 64)
-			if err != nil {
-				logger.Warn().Msgf("Failed parsing value %v as float64, skipping sample", valStr)
-				continue
-			}
-			ts := time.Unix(int64(tsFloat), 0)
-			idx := int(ts.Sub(from).Seconds() / stepDuration.Seconds())
-			if idx >= 0 && idx < numPoints {
-				ret.MetricByNode[hostname][gpuID].Data[idx] = val
-			} else {
-				logger.Warn().Msgf("Time index %v falling out of bounds [%v, %v)", idx, 0, numPoints)
-			}
+		for _, sample := range mapSeriesToGrid(series.Values, ret.Time, stepDuration, logger) {
+			ret.MetricByNode[hostname][gpuID].Data[sample.gridIdx] = sample.val
 		}
 	}
 
@@ -196,7 +180,7 @@ func (c *Client) fetchVmstatSeries(vmMetricByName map[string]string, query strin
 	step := getStep(from, to, 10*time.Second) // [TO DO] avoid hard-coding the step duration
 	logger.Debug().Msgf("VictoriaMetrics vmstat metrics=%v query=%v start=%v end=%v step=%v", vmMetricByName, query, from.Unix(), to.Unix(), step)
 
-	resp, err := c.queryRange(query, from, to, step, logger)
+	seriesList, err := c.queryRange(query, from, to, step, logger)
 	if err != nil {
 		return nil, fmt.Errorf("Failed querying VictoriaMetrics for vmstat metrics %v: %w", vmMetricByName, err)
 	}
@@ -206,13 +190,12 @@ func (c *Client) fetchVmstatSeries(vmMetricByName map[string]string, query strin
 		return nil, fmt.Errorf("Failed parsing step duration %v: %w", step, err)
 	}
 
-	numPoints := int(to.Sub(from).Seconds()/stepDuration.Seconds()) + 1
-	ret := vmstatGroupMetric{Time: make([]time.Time, numPoints), MetricByNode: map[string]map[string][]float64{}}
-	for i := range numPoints {
-		ret.Time[i] = from.Add(time.Duration(i) * stepDuration)
-	}
+	sortSeriesByFirstTimestamp(seriesList)
+	grid := responseTimeGrid(seriesList)
+	numPoints := len(grid)
 
-	for _, series := range resp.Data.Result {
+	ret := vmstatGroupMetric{Time: grid, MetricByNode: map[string]map[string][]float64{}}
+	for _, series := range seriesList {
 		hostname := series.Metric["hostname"]
 		shortName, ok := vmNameByMetric[series.Metric["__name__"]]
 		if !ok {
@@ -229,39 +212,15 @@ func (c *Client) fetchVmstatSeries(vmMetricByName map[string]string, query strin
 			ret.MetricByNode[hostname] = nodeMetrics
 		}
 
-		for _, pair := range series.Values {
-			if len(pair) != 2 {
-				continue
-			}
-			tsFloat, ok := pair[0].(float64)
-			if !ok {
-				logger.Warn().Msgf("Failed parsing timestamp %v as float64 from type %T, skipping sample", pair[0], pair[0])
-				continue
-			}
-			valStr, ok := pair[1].(string)
-			if !ok {
-				logger.Warn().Msgf("Failed parsing value %v as string from type %T, skipping sample", pair[1], pair[1])
-				continue
-			}
-			val, err := strconv.ParseFloat(valStr, 64)
-			if err != nil {
-				logger.Warn().Msgf("Failed parsing value %v as float64, skipping sample", valStr)
-				continue
-			}
-			ts := time.Unix(int64(tsFloat), 0)
-			idx := int(ts.Sub(from).Seconds() / stepDuration.Seconds())
-			if idx >= 0 && idx < numPoints {
-				nodeMetrics[shortName][idx] = val
-			} else {
-				logger.Warn().Msgf("Time index %v falling out of bounds [%v, %v)", idx, 0, numPoints)
-			}
+		for _, sample := range mapSeriesToGrid(series.Values, grid, stepDuration, logger) {
+			nodeMetrics[shortName][sample.gridIdx] = sample.val
 		}
 	}
 
 	return &ret, nil
 }
 
-func (c *Client) queryRange(query string, from time.Time, to time.Time, step string, logger *zerolog.Logger) (*queryResponse, error) {
+func (c *Client) queryRange(query string, from time.Time, to time.Time, step string, logger *zerolog.Logger) ([]vmSeries, error) {
 	if logger == nil {
 		logger = logging.Get()
 	}
@@ -303,7 +262,38 @@ func (c *Client) queryRange(query string, from time.Time, to time.Time, step str
 		return nil, fmt.Errorf("Unexpected result type different from matrix: %q", parsed.Data.ResultType)
 	}
 
-	return &parsed, nil
+	return typedVMResult(parsed.Data.Result, logger), nil
+}
+
+// convert raw query response samples to concrete types
+func typedVMResult(raw []querySeries, logger *zerolog.Logger) []vmSeries {
+	seriesList := make([]vmSeries, 0, len(raw))
+	for _, series := range raw {
+		values := make([]vmSample, 0, len(series.Values))
+		for _, pair := range series.Values {
+			if len(pair) != 2 {
+				continue
+			}
+			tsFloat, ok := pair[0].(float64)
+			if !ok {
+				logger.Warn().Msgf("Failed parsing timestamp %v as float64 from type %T, skipping sample", pair[0], pair[0])
+				continue
+			}
+			valStr, ok := pair[1].(string)
+			if !ok {
+				logger.Warn().Msgf("Failed parsing value %v as string from type %T, skipping sample", pair[1], pair[1])
+				continue
+			}
+			val, err := strconv.ParseFloat(valStr, 64)
+			if err != nil {
+				logger.Warn().Msgf("Failed parsing value %v as float64, skipping sample", valStr)
+				continue
+			}
+			values = append(values, vmSample{TS: time.Unix(int64(tsFloat), 0), Val: val})
+		}
+		seriesList = append(seriesList, vmSeries{Metric: series.Metric, Values: values})
+	}
+	return seriesList
 }
 
 // build a PromQL query that filters by vcluster and by a regex list of hostnames
@@ -360,4 +350,83 @@ func getStep(from, to time.Time, minStep time.Duration) string {
 		return fmt.Sprintf("%vs", math.Ceil(minStep.Seconds()))
 	}
 	return fmt.Sprintf("%vs", autoStepSec)
+}
+
+// one raw VictoriaMetrics sample mapped onto the output time grid
+type gridSample struct {
+	gridIdx int
+	val     float64
+}
+
+// order series by their first sample's timestamp, for a deterministic grid anchor
+func sortSeriesByFirstTimestamp(seriesList []vmSeries) {
+	sort.Slice(seriesList, func(i, j int) bool {
+		tsI, tsJ := time.Time{}, time.Time{}
+		if len(seriesList[i].Values) > 0 {
+			tsI = seriesList[i].Values[0].TS
+		}
+		if len(seriesList[j].Values) > 0 {
+			tsJ = seriesList[j].Values[0].TS
+		}
+		return tsI.Before(tsJ)
+	})
+}
+
+// shared time grid, taken from the anchor series (most samples, earliest first); nil if all are empty
+func responseTimeGrid(seriesList []vmSeries) []time.Time {
+	anchor := -1
+	for i, series := range seriesList {
+		if len(series.Values) == 0 {
+			continue
+		}
+		if anchor == -1 {
+			anchor = i
+			continue
+		}
+		if len(series.Values) > len(seriesList[anchor].Values) ||
+			(len(series.Values) == len(seriesList[anchor].Values) && series.Values[0].TS.Before(seriesList[anchor].Values[0].TS)) {
+			anchor = i
+		}
+	}
+	if anchor == -1 {
+		return nil
+	}
+
+	values := seriesList[anchor].Values
+	grid := make([]time.Time, len(values))
+	for i, sample := range values {
+		grid[i] = sample.TS
+	}
+	return grid
+}
+
+// assign each raw sample to its nearest grid point, dropping samples further than half a step away
+func mapSeriesToGrid(values []vmSample, grid []time.Time, step time.Duration, logger *zerolog.Logger) []gridSample {
+	ret := make([]gridSample, 0, len(values))
+	if grid == nil {
+		return ret
+	}
+
+	halfStep := step.Seconds() / 2
+	gridIdx := 0
+	for _, sample := range values {
+		ts := sample.TS
+
+		// advance the grid cursor: samples are sorted by timestamp, so the
+		// closest grid point can only move forward
+		for gridIdx+1 < len(grid) && absSeconds(grid[gridIdx+1].Sub(ts)) <= absSeconds(grid[gridIdx].Sub(ts)) {
+			gridIdx++
+		}
+
+		if absSeconds(grid[gridIdx].Sub(ts)) > halfStep {
+			logger.Warn().Msgf("Sample at %v dropped: it sits more than half a step (%v) away from the closest grid point %v", ts, step, grid[gridIdx])
+			continue
+		}
+		ret = append(ret, gridSample{gridIdx: gridIdx, val: sample.Val})
+	}
+	return ret
+}
+
+func absSeconds(d time.Duration) float64 {
+	return math.Abs(d.Seconds())
 }
