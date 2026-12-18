@@ -180,7 +180,7 @@ func (c *Client) getSensorSeries(kind sensorKind, nodes []util.Node, from time.T
 
 	logger.Debug().Msgf("VictoriaMetrics metric=%v query=%v start=%v end=%v step=%v", kind.metric, query, from.Unix(), to.Unix(), step)
 
-	resp, err := c.queryRange(query, from, to, step, logger)
+	seriesList, err := c.queryRange(query, from, to, step, logger)
 	if err != nil {
 		return nil, fmt.Errorf("Failed querying VictoriaMetrics for metric %v: %w", kind.metric, err)
 	}
@@ -192,11 +192,10 @@ func (c *Client) getSensorSeries(kind sensorKind, nodes []util.Node, from time.T
 
 	ret := SensorData{Unit: kind.unit, Nodes: map[string][]SensorSeries{}}
 
-	if len(resp.Data.Result) == 0 {
+	if len(seriesList) == 0 {
 		return &ret, nil
 	}
 
-	seriesList := resp.Data.Result
 	sortSeriesByFirstTimestamp(seriesList)
 	ret.Time = responseTimeGrid(seriesList)
 	numPoints := len(ret.Time)
